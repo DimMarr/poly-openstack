@@ -1,0 +1,95 @@
+# ServiceAccount of the PolyUser controller (docs/ARCHITECTURE.md section 9.2, docs/adr/0005).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: polyopenstack-operator
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "polyopenstack.componentLabels" (dict "root" . "name" "operator") | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: polyopenstack-operator
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [polyopenstack.polytech.fr]
+    resources: [polyusers]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [polyopenstack.polytech.fr]
+    resources: [polyusers/status, polyusers/finalizers]
+    verbs: [get, update, patch]
+  # Tenant objects (section 8.3)
+  - apiGroups: [""]
+    resources: [namespaces, resourcequotas, limitranges, secrets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings, clusterrolebindings]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # RBAC escalation guard: the controller may only grant these roles, without holding their rights.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    verbs: [bind]
+    resourceNames: [polyopenstack-user, polyopenstack-admin]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles]
+    verbs: [bind]
+    resourceNames: [polyopenstack-image-clone]
+  - apiGroups: [cilium.io]
+    resources: [ciliumnetworkpolicies, ciliumclusterwidenetworkpolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # Credentials (section 9.3). The code approves only the CSRs it created, with subject exactly
+  # CN=polyopenstack:<name>, O=polyopenstack:users|admins (rule 3 of CLAUDE.md).
+  - apiGroups: [certificates.k8s.io]
+    resources: [certificatesigningrequests]
+    verbs: [get, list, watch, create, delete]
+  - apiGroups: [certificates.k8s.io]
+    resources: [certificatesigningrequests/approval]
+    verbs: [update]
+  - apiGroups: [certificates.k8s.io]
+    resources: [signers]
+    verbs: [approve]
+    resourceNames: [kubernetes.io/kube-apiserver-client]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: polyopenstack-operator
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: polyopenstack-operator
+subjects:
+  - kind: ServiceAccount
+    name: polyopenstack-operator
+    namespace: {{ .Release.Namespace }}
+---
+# Leader election Lease (docs/adr/0005)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: polyopenstack-operator
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: polyopenstack-operator
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: polyopenstack-operator
+subjects:
+  - kind: ServiceAccount
+    name: polyopenstack-operator
+    namespace: {{ .Release.Namespace }}

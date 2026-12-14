@@ -1,0 +1,83 @@
+# ServiceAccount of the API (docs/ARCHITECTURE.md section 9.2, docs/adr/0004). It acts for users
+# only through impersonation; its own rights are limited to impersonation, the real-time watches
+# and account bootstrap.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: polyopenstack-api
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "polyopenstack.componentLabels" (dict "root" . "name" "api") | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: polyopenstack-api
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+rules:
+  # Kubernetes cannot restrict user impersonation by prefix: the API only impersonates
+  # polyopenstack:<name> for an existing PolyUser (rule 2 of CLAUDE.md).
+  - apiGroups: [""]
+    resources: [users]
+    verbs: [impersonate]
+  - apiGroups: [""]
+    resources: [groups]
+    verbs: [impersonate]
+    resourceNames: ["polyopenstack:users", "polyopenstack:admins"]
+  # Real-time signals (section 11.3): watches only, data is re-read as the user.
+  - apiGroups: [""]
+    resources: [pods, persistentvolumeclaims, services, nodes]
+    verbs: [list, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [list, watch]
+  - apiGroups: [kubevirt.io]
+    resources: [virtualmachines, virtualmachineinstances, virtualmachineinstancemigrations]
+    verbs: [list, watch]
+  - apiGroups: [cdi.kubevirt.io]
+    resources: [datavolumes]
+    verbs: [list, watch]
+  # Login checks that the account exists; startup creates the initial admin (section 9.5).
+  - apiGroups: [polyopenstack.polytech.fr]
+    resources: [polyusers]
+    verbs: [get, list, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: polyopenstack-api
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: polyopenstack-api
+subjects:
+  - kind: ServiceAccount
+    name: polyopenstack-api
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: polyopenstack-api
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+    resourceNames: [polyopenstack-bootstrap, polyopenstack-jwt]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: polyopenstack-api
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: polyopenstack-api
+subjects:
+  - kind: ServiceAccount
+    name: polyopenstack-api
+    namespace: {{ .Release.Namespace }}

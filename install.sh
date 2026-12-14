@@ -5,21 +5,26 @@
 #
 # Requirements on the machine running it: kubectl and helm configured as cluster-admin, openssl.
 # Every step is idempotent: re-running it changes nothing that already exists (test T13).
+#
+# Environment:
+#   POLYOPENSTACK_VERSION  release tag to install (default: the latest GitHub release); "main"
+#                          installs the images built from main (development, needs a local chart)
+#   POLYOPENSTACK_SRC      local checkout to read manifests from instead of GitHub (development)
+#   POLYOPENSTACK_CHART    Helm chart reference; a local path is accepted (development)
 set -eu
 
 # --- Configuration (pinned versions: keep in sync with deploy/addons/versions.env) -------------
-POLYOPENSTACK_OWNER="${POLYOPENSTACK_OWNER:-dimmarr}"
-POLYOPENSTACK_VERSION="${POLYOPENSTACK_VERSION:-main}"
 LOCAL_PATH_PROVISIONER_VERSION=v0.0.39
 KUBEVIRT_VERSION=v1.10.0
 CDI_VERSION=v1.67.0
 
-# POLYOPENSTACK_SRC: use a local checkout instead of downloading (development).
+REPO=DimMarr/poly-openstack
+POLYOPENSTACK_OWNER="${POLYOPENSTACK_OWNER:-dimmarr}"
+POLYOPENSTACK_VERSION="${POLYOPENSTACK_VERSION:-}"
 POLYOPENSTACK_SRC="${POLYOPENSTACK_SRC:-}"
-# POLYOPENSTACK_CHART: Helm chart reference; a local path is accepted (development).
 POLYOPENSTACK_CHART="${POLYOPENSTACK_CHART:-oci://ghcr.io/${POLYOPENSTACK_OWNER}/charts/polyopenstack}"
-RAW_BASE="https://raw.githubusercontent.com/DimMarr/poly-openstack/${POLYOPENSTACK_VERSION}"
 NS=polyopenstack-system
+IMAGES_NS=polyopenstack-images
 
 # --- Helpers ----------------------------------------------------------------------------------
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -47,10 +52,30 @@ secret_exists() { kubectl -n "$NS" get secret "$1" >/dev/null 2>&1; }
 
 random_password() { openssl rand -base64 24 | tr -d '/+=' | cut -c1-24; }
 
+# Tag of the latest GitHub release, read from the redirect of /releases/latest (no API rate limit).
+latest_release() {
+  curl -sI "https://github.com/${REPO}/releases/latest" | tr -d '\r' \
+    | sed -n 's#^[Ll]ocation: .*/releases/tag/##p'
+}
+
+resolve_version() {
+  if [ -z "$POLYOPENSTACK_VERSION" ]; then
+    if [ -n "$POLYOPENSTACK_SRC" ]; then
+      POLYOPENSTACK_VERSION=main
+    else
+      POLYOPENSTACK_VERSION="$(latest_release)"
+      [ -n "$POLYOPENSTACK_VERSION" ] \
+        || fail "Cannot find the latest release of ${REPO}; set POLYOPENSTACK_VERSION=vX.Y.Z."
+    fi
+  fi
+  RAW_BASE="https://raw.githubusercontent.com/${REPO}/${POLYOPENSTACK_VERSION}"
+}
+
 # --- 0. Checks --------------------------------------------------------------------------------
 check_prerequisites() {
   log "Checking prerequisites"
   need kubectl; need helm; need openssl; need curl
+  resolve_version
   kubectl auth can-i '*' '*' --all-namespaces >/dev/null 2>&1 \
     || fail "The current kubeconfig is not cluster-admin."
   kubectl -n kube-system get daemonset cilium >/dev/null 2>&1 \
@@ -82,6 +107,8 @@ install_kubevirt() {
   # Adopts an existing CR named "kubevirt" instead of creating a second one.
   # No feature gate needed in v1.10.0: DeclarativeHotplugVolumes and Snapshot are Beta (on by
   # default), AutoResourceLimitsGate is GA; HotplugVolumes is deprecated (docs/adr/0011).
+  # Workload updates: running VMs are live-migrated after a KubeVirt upgrade, never evicted. On a
+  # single node no migration can happen: VMs keep their old launcher until restarted (docs/adr/0015).
   kubectl apply --server-side --force-conflicts --field-manager=polyopenstack-install -f - <<'EOF'
 apiVersion: kubevirt.io/v1
 kind: KubeVirt
@@ -98,18 +125,22 @@ EOF
   kubectl -n kubevirt wait kubevirt/kubevirt --for=condition=Available --timeout=600s
 
   # Without /dev/kvm on any node, fall back to software emulation (slow but functional).
-  # virt-handler registers the device plugin shortly after KubeVirt becomes Available: wait for it.
+  # virt-handler registers its device plugins shortly after it becomes ready. The "tun" device is
+  # registered on every node, KVM or not: once it shows up, the absence of "kvm" is meaningful.
   kubectl -n kubevirt rollout status daemonset/virt-handler --timeout=300s
-  kvm=""
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  tun=""; kvm=""; i=0
+  while [ "$i" -lt 36 ]; do
+    tun="$(kubectl get nodes -o jsonpath='{.items[*].status.allocatable.devices\.kubevirt\.io/tun}')"
     kvm="$(kubectl get nodes -o jsonpath='{.items[*].status.allocatable.devices\.kubevirt\.io/kvm}')"
-    [ -n "$kvm" ] && [ "$kvm" != 0 ] && break
-    sleep 5
+    [ -n "$tun" ] && break
+    i=$((i + 1)); sleep 5
   done
-  if [ -z "$kvm" ] || [ "$kvm" = 0 ]; then
+  [ -n "$tun" ] || fail "virt-handler did not register its devices on any node."
+  if [ -z "$(echo "$kvm" | tr -d ' 0')" ]; then
     log "No node exposes /dev/kvm: enabling KubeVirt software emulation"
     kubectl -n kubevirt patch kubevirt kubevirt --type=merge \
       -p '{"spec":{"configuration":{"developerConfiguration":{"useEmulation":true}}}}'
+    kubectl -n kubevirt wait kubevirt/kubevirt --for=condition=Available --timeout=600s
   fi
 }
 
@@ -119,17 +150,41 @@ install_cdi() {
   ensure_namespace cdi pod-security.kubernetes.io/enforce=privileged
   kubectl apply --server-side --force-conflicts --field-manager=polyopenstack-install -f \
     "https://github.com/kubevirt/containerized-data-importer/releases/download/${CDI_VERSION}/cdi-operator.yaml"
-  kubectl apply --server-side --force-conflicts --field-manager=polyopenstack-install -f \
-    "https://github.com/kubevirt/containerized-data-importer/releases/download/${CDI_VERSION}/cdi-cr.yaml"
+  # Our own CR rather than the release's cdi-cr.yaml (same name "cdi": an existing one is adopted).
+  # - HonorWaitForFirstConsumer: local-path is WaitForFirstConsumer; golden images request
+  #   immediate binding instead (deploy/catalog/README.md).
+  # - Small importer/cloner pods: clone pods run in the tenant namespace and count in its quota
+  #   (docs/adr/0011-quotas-and-clear-errors.md).
+  kubectl apply --server-side --force-conflicts --field-manager=polyopenstack-install -f - <<'YAML'
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: CDI
+metadata:
+  name: cdi
+spec:
+  config:
+    featureGates: [HonorWaitForFirstConsumer]
+    scratchSpaceStorageClass: local-path
+    podResourceRequirements:
+      requests: { cpu: 100m, memory: 64Mi }
+      limits: { cpu: "1", memory: 512Mi }
+  imagePullPolicy: IfNotPresent
+  infra:
+    nodeSelector: { kubernetes.io/os: linux }
+  workload:
+    nodeSelector: { kubernetes.io/os: linux }
+YAML
   kubectl wait cdi/cdi --for=condition=Available --timeout=600s
 }
 
 # --- 5. Catalog -------------------------------------------------------------------------------
 install_catalog() {
   log "Catalog (flavors and images)"
-  ensure_namespace polyopenstack-images app.kubernetes.io/managed-by=polyopenstack
+  ensure_namespace "$IMAGES_NS" app.kubernetes.io/managed-by=polyopenstack
   apply_repo_file deploy/catalog/flavors/polyopenstack-flavors.yaml
-  # TODO(step 6 of the implementation plan): deploy/catalog/images/*.yaml
+  apply_repo_file deploy/catalog/images/polyopenstack-images.yaml
+  log "Waiting for the image imports (several minutes on the first installation)"
+  kubectl -n "$IMAGES_NS" wait datavolume --all --for=condition=Ready --timeout=30m
+  kubectl -n "$IMAGES_NS" wait datasource --all --for=condition=Ready --timeout=5m
 }
 
 # --- 6. Secrets (created once, never regenerated) ---------------------------------------------
@@ -165,12 +220,23 @@ create_secrets() {
 # --- 7. Poly-OpenStack -----------------------------------------------------------------------------
 install_polyopenstack() {
   log "Poly-OpenStack ${POLYOPENSTACK_VERSION}"
-  version_flag=""
-  case "$POLYOPENSTACK_CHART" in oci://*) [ "$POLYOPENSTACK_VERSION" = main ] || version_flag="--version ${POLYOPENSTACK_VERSION#v}";; esac
-  # shellcheck disable=SC2086
-  helm upgrade --install polyopenstack "$POLYOPENSTACK_CHART" $version_flag \
+  # A release installs the chart of the same version, whose appVersion is the image tag. "main"
+  # (development, local chart) runs the images built from main, tagged latest.
+  if [ "$POLYOPENSTACK_VERSION" = main ]; then
+    case "$POLYOPENSTACK_CHART" in
+      oci://*) fail "Version main has no published chart: set POLYOPENSTACK_CHART=<checkout>/deploy/charts/polyopenstack." ;;
+    esac
+    set -- --set image.tag=latest --set image.pullPolicy=Always
+  else
+    case "$POLYOPENSTACK_CHART" in
+      oci://*) set -- --version "${POLYOPENSTACK_VERSION#v}" ;;
+      *) set -- --set image.tag="${POLYOPENSTACK_VERSION#v}" ;;
+    esac
+  fi
+  helm upgrade --install polyopenstack "$POLYOPENSTACK_CHART" "$@" \
     --namespace "$NS" \
     --set image.owner="$POLYOPENSTACK_OWNER" \
+    --set imagesNamespace="$IMAGES_NS" \
     --set kube.publicUrl="$KUBE_PUBLIC_URL" \
     --wait --timeout 10m
 }

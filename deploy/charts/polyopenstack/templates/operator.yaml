@@ -1,0 +1,50 @@
+# PolyUser controller (docs/adr/0005). Leader election through the Lease polyopenstack-operator.
+{{- $labels := dict "root" . "name" "operator" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: polyopenstack-operator
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "polyopenstack.componentLabels" $labels | nindent 4 }}
+spec:
+  replicas: {{ .Values.operator.replicas }}
+  selector:
+    matchLabels: {{- include "polyopenstack.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "polyopenstack.componentLabels" $labels | nindent 8 }}
+    spec:
+      serviceAccountName: polyopenstack-operator
+      securityContext: {{- include "polyopenstack.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: operator
+          image: {{ include "polyopenstack.image" $labels }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "polyopenstack.containerSecurityContext" . | nindent 12 }}
+          env:
+            - name: JAVA_OPTS_APPEND
+              value: {{ .Values.operator.javaOpts | quote }}
+            - name: POLYOPENSTACK_KUBE_PUBLIC_URL
+              value: {{ required "kube.publicUrl is required (install.sh detects it)" .Values.kube.publicUrl | quote }}
+            - name: POLYOPENSTACK_LIMIT_RANGE_DEFAULT_REQUEST_CPU
+              value: {{ .Values.operator.limitRange.defaultRequestCpu | quote }}
+            - name: POLYOPENSTACK_LIMIT_RANGE_DEFAULT_REQUEST_MEMORY
+              value: {{ .Values.operator.limitRange.defaultRequestMemory | quote }}
+            - name: POLYOPENSTACK_LIMIT_RANGE_DEFAULT_CPU
+              value: {{ .Values.operator.limitRange.defaultCpu | quote }}
+            - name: POLYOPENSTACK_LIMIT_RANGE_DEFAULT_MEMORY
+              value: {{ .Values.operator.limitRange.defaultMemory | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet: { path: /q/health/started, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /q/health/live, port: http }
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: { path: /q/health/ready, port: http }
+            periodSeconds: 10
+          resources: {{- toYaml .Values.operator.resources | nindent 12 }}

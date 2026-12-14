@@ -11,12 +11,18 @@
 
   <artifactId>polyopenstack-model</artifactId>
   <name>Poly-OpenStack :: Model</name>
-  <description>Shared types: PolyUser CRD classes, label and naming constants.</description>
+  <description>Shared types: PolyUser CRD classes, label and naming constants, and Java models
+    generated from the KubeVirt, CDI and Cilium CRDs.</description>
 
   <dependencies>
     <dependency>
       <groupId>io.fabric8</groupId>
       <artifactId>kubernetes-client-api</artifactId>
+    </dependency>
+    <!-- Validation annotations used by the generated models -->
+    <dependency>
+      <groupId>io.fabric8</groupId>
+      <artifactId>generator-annotations</artifactId>
     </dependency>
     <!-- Generates the CRD YAML from the annotated PolyUser classes at build time -->
     <dependency>
@@ -24,10 +30,43 @@
       <artifactId>crd-generator-api-v2</artifactId>
       <scope>provided</scope>
     </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.smallrye</groupId>
+      <artifactId>jandex</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
     <plugins>
+      <!--
+        fabric8 7.x no longer ships kubevirt-client (docs/adr/0002-stack-and-repository-layout.md):
+        generate typed models from the CRDs of the pinned versions vendored in src/main/crds
+        (VirtualMachine, VirtualMachineInstance, VirtualMachineInstanceMigration,
+        VirtualMachineClusterInstancetype, DataVolume, DataSource, CiliumNetworkPolicy,
+        CiliumClusterwideNetworkPolicy). Packages: io.kubevirt.*, io.cilium.*.
+      -->
+      <plugin>
+        <groupId>io.fabric8</groupId>
+        <artifactId>java-generator-maven-plugin</artifactId>
+        <version>${fabric8.version}</version>
+        <executions>
+          <execution>
+            <goals>
+              <goal>generate</goal>
+            </goals>
+          </execution>
+        </executions>
+        <configuration>
+          <source>${project.basedir}/src/main/crds</source>
+          <generatedAnnotations>false</generatedAnnotations>
+        </configuration>
+      </plugin>
       <!-- Index the CRD classes so the operator SDK and the API can introspect them -->
       <plugin>
         <groupId>io.smallrye</groupId>

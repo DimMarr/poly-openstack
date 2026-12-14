@@ -1,0 +1,67 @@
+# Single entry point https://<node IP>:30443 (docs/adr/0008): Nginx serves the SPA, terminates
+# TLS (Secret polyopenstack-tls) and proxies /api and /ws to polyopenstack-api.
+{{- $labels := dict "root" . "name" "console" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: polyopenstack-console
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "polyopenstack.componentLabels" $labels | nindent 4 }}
+spec:
+  type: NodePort
+  selector: {{- include "polyopenstack.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+      nodePort: {{ .Values.console.nodePorts.https }}
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: {{ .Values.console.nodePorts.http }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: polyopenstack-console
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "polyopenstack.componentLabels" $labels | nindent 4 }}
+spec:
+  replicas: {{ .Values.console.replicas }}
+  selector:
+    matchLabels: {{- include "polyopenstack.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "polyopenstack.componentLabels" $labels | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {{- include "polyopenstack.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: console
+          image: {{ include "polyopenstack.image" $labels }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "polyopenstack.containerSecurityContext" . | nindent 12 }}
+          env:
+            # Port written in the http -> https redirect (console/nginx.conf)
+            - name: POLYOPENSTACK_HTTPS_PORT
+              value: {{ .Values.console.nodePorts.https | quote }}
+          ports:
+            - name: https
+              containerPort: 8443
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            tcpSocket: { port: https }
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: { path: /, port: https, scheme: HTTPS }
+            periodSeconds: 10
+          resources: {{- toYaml .Values.console.resources | nindent 12 }}
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/polyopenstack/tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: polyopenstack-tls

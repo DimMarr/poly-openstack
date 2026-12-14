@@ -1,0 +1,72 @@
+# REST API and WebSocket, stateless (docs/adr/0003): any replica answers any request (R16).
+{{- $labels := dict "root" . "name" "api" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: polyopenstack-api
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "polyopenstack.componentLabels" $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "polyopenstack.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: polyopenstack-api
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "polyopenstack.componentLabels" $labels | nindent 4 }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels: {{- include "polyopenstack.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "polyopenstack.componentLabels" $labels | nindent 8 }}
+    spec:
+      serviceAccountName: polyopenstack-api
+      securityContext: {{- include "polyopenstack.podSecurityContext" . | nindent 8 }}
+      # No anti-affinity: single node (docs/adr/0015).
+      containers:
+        - name: api
+          image: {{ include "polyopenstack.image" $labels }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "polyopenstack.containerSecurityContext" . | nindent 12 }}
+          env:
+            - name: JAVA_OPTS_APPEND
+              value: {{ .Values.api.javaOpts | quote }}
+            - name: POLYOPENSTACK_DB_URL
+              value: jdbc:postgresql://polyopenstack-postgres:5432/polyopenstack
+            - name: POLYOPENSTACK_DB_USER
+              value: polyopenstack
+            - name: POLYOPENSTACK_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: polyopenstack-postgres, key: password }
+            - name: POLYOPENSTACK_KUBE_PUBLIC_URL
+              value: {{ required "kube.publicUrl is required (install.sh detects it)" .Values.kube.publicUrl | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet: { path: /q/health/started, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /q/health/live, port: http }
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: { path: /q/health/ready, port: http }
+            periodSeconds: 10
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}
+          volumeMounts:
+            - name: jwt
+              mountPath: /etc/polyopenstack/jwt
+              readOnly: true
+      volumes:
+        - name: jwt
+          secret:
+            secretName: polyopenstack-jwt

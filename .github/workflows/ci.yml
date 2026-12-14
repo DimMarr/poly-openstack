@@ -1,5 +1,7 @@
 name: ci
 
+# Pull requests build and test only. A push on main publishes the images tagged "latest"; a tag
+# vX.Y.Z publishes the images X.Y.Z, the chart X.Y.Z and a GitHub release (docs/RELEASE.md).
 on:
   push:
     branches: [main]
@@ -8,69 +10,116 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   REGISTRY: ghcr.io
-  OWNER: ${{ github.repository_owner }}
 
 jobs:
   java:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21", cache: maven }
+      # Tests use Dev Services (PostgreSQL container, Docker is available on the runner) and the
+      # fabric8 mock Kubernetes server: no cluster needed.
       - name: Build and test
         run: ./mvnw -B verify
-      - name: Push images
+      - name: Check the chart's CRD matches the generated one
+        run: |
+          generated=operator/target/kubernetes/polyusers.polyopenstack.polytech.fr-v1.yml
+          committed=deploy/charts/polyopenstack/crds/polyusers.polyopenstack.polytech.fr-v1.yml
+          if ! diff -u "$committed" "$generated"; then
+            echo "::error file=$committed::PolyUser CRD out of date: copy $generated into the chart."
+            exit 1
+          fi
+      - name: Push images ghcr.io/<owner>/polyopenstack-{operator,api}
         if: github.event_name == 'push'
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login "$REGISTRY" -u "${{ github.actor }}" --password-stdin
-          TAG="${GITHUB_REF_NAME#v}"; [ "$GITHUB_REF_TYPE" = tag ] || TAG=latest
+          owner="$(echo "${{ github.repository_owner }}" | tr 'A-Z' 'a-z')"
+          tag="${GITHUB_REF_NAME#v}"; [ "$GITHUB_REF_TYPE" = tag ] || tag=latest
           ./mvnw -B package -DskipTests -pl operator,api -am \
+            -Dquarkus.container-image.build=true \
             -Dquarkus.container-image.push=true \
-            -Dquarkus.container-image.group="$(echo "$OWNER" | tr 'A-Z' 'a-z')" \
-            -Dquarkus.container-image.tag="$TAG" \
+            -Dquarkus.container-image.registry="$REGISTRY" \
+            -Dquarkus.container-image.group="$owner" \
+            -Dquarkus.container-image.tag="$tag" \
             -Dquarkus.container-image.additional-tags=latest
-      - uses: actions/upload-artifact@v4
-        with:
-          name: crd
-          path: operator/target/kubernetes/polyusers.polyopenstack.polytech.fr-v1.yml
 
   console:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: console/package-lock.json }
+      - name: Lint and build
+        working-directory: console
+        run: npm ci && npm run lint && npm run build
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         if: github.event_name == 'push'
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - id: tag
         run: |
-          owner="$(echo "$OWNER" | tr 'A-Z' 'a-z')"
+          owner="$(echo "${{ github.repository_owner }}" | tr 'A-Z' 'a-z')"
           tag="${GITHUB_REF_NAME#v}"; [ "$GITHUB_REF_TYPE" = tag ] || tag=latest
           echo "tags=$REGISTRY/$owner/polyopenstack-console:$tag,$REGISTRY/$owner/polyopenstack-console:latest" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
+      - name: Image ghcr.io/<owner>/polyopenstack-console
+        uses: docker/build-push-action@v6
         with:
           context: console
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.tag.outputs.tags }}
 
-  chart:
-    needs: java
+  install:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: crd, path: deploy/charts/polyopenstack/crds }
+      - name: Syntax and lint of install.sh
+        run: sh -n install.sh && shellcheck -s sh -S warning install.sh deploy/addons/check-versions.sh tests/e2e/*.sh
+      - name: Pinned versions match deploy/addons/versions.env
+        run: deploy/addons/check-versions.sh
+
+  chart:
+    needs: java
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
       - uses: azure/setup-helm@v4
-      - run: helm lint deploy/charts/polyopenstack
-      - name: Push chart (tags only)
+      - name: Lint and render
+        run: |
+          helm lint deploy/charts/polyopenstack --set kube.publicUrl=https://192.0.2.1:6443
+          helm template polyopenstack deploy/charts/polyopenstack -n polyopenstack-system \
+            --set kube.publicUrl=https://192.0.2.1:6443 > /dev/null
+      - name: Push chart oci://ghcr.io/<owner>/charts/polyopenstack (tags only)
         if: github.ref_type == 'tag'
         run: |
-          owner="$(echo "$OWNER" | tr 'A-Z' 'a-z')"
+          owner="$(echo "${{ github.repository_owner }}" | tr 'A-Z' 'a-z')"
           v="${GITHUB_REF_NAME#v}"
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
           helm package deploy/charts/polyopenstack --version "$v" --app-version "$v"
           helm push "polyopenstack-$v.tgz" "oci://ghcr.io/$owner/charts"
+
+  # install.sh installs the latest GitHub release: create it once everything is published.
+  release:
+    if: github.ref_type == 'tag'
+    needs: [java, console, install, chart]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
