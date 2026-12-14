@@ -36,7 +36,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: crd
-          path: operator/target/kubernetes/polyusers.polycloud.polytech.fr-v1.yml
+          path: operator/target/kubernetes/polyusers.polyopenstack.polytech.fr-v1.yml
 
   console:
     runs-on: ubuntu-latest
@@ -50,7 +50,7 @@ jobs:
         run: |
           owner="$(echo "$OWNER" | tr 'A-Z' 'a-z')"
           tag="${GITHUB_REF_NAME#v}"; [ "$GITHUB_REF_TYPE" = tag ] || tag=latest
-          echo "tags=$REGISTRY/$owner/polycloud-console:$tag,$REGISTRY/$owner/polycloud-console:latest" >> "$GITHUB_OUTPUT"
+          echo "tags=$REGISTRY/$owner/polyopenstack-console:$tag,$REGISTRY/$owner/polyopenstack-console:latest" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: console
@@ -63,14 +63,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: crd, path: deploy/charts/polycloud/crds }
+        with: { name: crd, path: deploy/charts/polyopenstack/crds }
       - uses: azure/setup-helm@v4
-      - run: helm lint deploy/charts/polycloud
+      - run: helm lint deploy/charts/polyopenstack
       - name: Push chart (tags only)
         if: github.ref_type == 'tag'
         run: |
           owner="$(echo "$OWNER" | tr 'A-Z' 'a-z')"
           v="${GITHUB_REF_NAME#v}"
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
-          helm package deploy/charts/polycloud --version "$v" --app-version "$v"
-          helm push "polycloud-$v.tgz" "oci://ghcr.io/$owner/charts"
+          helm package deploy/charts/polyopenstack --version "$v" --app-version "$v"
+          helm push "polyopenstack-$v.tgz" "oci://ghcr.io/$owner/charts"

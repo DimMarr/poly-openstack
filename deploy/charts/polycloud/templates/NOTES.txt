@@ -1,2 +1,0 @@
-PolyCloud console: https://<node IP>:{{ .Values.console.nodePorts.https }}
-Admin password: kubectl -n {{ .Release.Namespace }} get secret polycloud-bootstrap -o jsonpath='{.data.password}' | base64 -d

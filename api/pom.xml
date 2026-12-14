@@ -4,18 +4,18 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent>
-    <groupId>fr.polytech.polycloud</groupId>
-    <artifactId>polycloud-parent</artifactId>
+    <groupId>fr.polytech.polyopenstack</groupId>
+    <artifactId>polyopenstack-parent</artifactId>
     <version>0.1.0-SNAPSHOT</version>
   </parent>
 
-  <artifactId>polycloud-api</artifactId>
-  <name>PolyCloud :: REST API</name>
+  <artifactId>polyopenstack-api</artifactId>
+  <name>Poly-OpenStack :: REST API</name>
 
   <dependencies>
     <dependency>
-      <groupId>fr.polytech.polycloud</groupId>
-      <artifactId>polycloud-model</artifactId>
+      <groupId>fr.polytech.polyopenstack</groupId>
+      <artifactId>polyopenstack-model</artifactId>
     </dependency>
     <dependency>
       <groupId>io.quarkus</groupId>

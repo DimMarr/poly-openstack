@@ -15,16 +15,16 @@ Checked on the cluster: kube-controller-manager runs with `--controllers=*` and
 
 The controller generates an ECDSA P-256 key, creates a `CertificateSigningRequest`
 (`kubernetes.io/kube-apiserver-client`, `client auth`, `expirationSeconds` = 90 days), approves
-it, builds the kubeconfig (server = `polycloud.kube.public-url`, namespace `user-<name>`) and
-stores it in Secret `polycloud-kubeconfig`. It renews when less than 30 days remain.
+it, builds the kubeconfig (server = `polyopenstack.kube.public-url`, namespace `user-<name>`) and
+stores it in Secret `polyopenstack-kubeconfig`. It renews when less than 30 days remain.
 
 The controller approves **only** CSRs it created (label + name it chose) whose subject is exactly
-`CN=polycloud:<name>` and `O=polycloud:users` (or `polycloud:admins`), for an existing `PolyUser`.
+`CN=polyopenstack:<name>` and `O=polyopenstack:users` (or `polyopenstack:admins`), for an existing `PolyUser`.
 
 ## Consequences
 
 - Certificates cannot be revoked. Suspension removes the RoleBinding, but a suspended user keeps
-  the rights bound to the **group** `polycloud:users` (read instancetypes, image catalog).
+  the rights bound to the **group** `polyopenstack:users` (read instancetypes, image catalog).
   Acceptable: read-only, non-sensitive.
 - **Name reuse is dangerous**: deleting `alice` and recreating `alice` would give back access to
   the old certificate holder. The API refuses to create an account whose name was deleted less

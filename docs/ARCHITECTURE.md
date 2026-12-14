@@ -1,4 +1,4 @@
-# PolyCloud — Spécification d'architecture
+# Poly-OpenStack — Spécification d'architecture
 
 > Document de référence pour l'implémentation. Toute décision qui s'en écarte doit être
 > reportée ici (section « Journal des décisions ») et motivée par un ADR (`docs/adr/`).
@@ -8,7 +8,7 @@
 
 ## 1. Objectif
 
-PolyCloud transforme un cluster Kubernetes en **cloud privé en libre-service**, à la manière
+Poly-OpenStack transforme un cluster Kubernetes en **cloud privé en libre-service**, à la manière
 d'OpenStack. Un utilisateur se connecte à une console web et, dans son propre espace, lance des
 machines virtuelles et des conteneurs, crée des volumes, ouvre des ports et expose ses charges
 vers l'extérieur — **sans écrire de YAML ni utiliser kubectl**.
@@ -45,7 +45,7 @@ Chaque exigence a un identifiant réutilisé dans les tests d'acceptation (§ 14
 | R12 | Ouvrir des ports (groupes de sécurité) et rendre une charge joignable depuis l'extérieur (« IP flottante », voir § 3). |
 | R13 | Vue admin : nœuds, leurs ressources, ce qu'ils exécutent, **migration à chaud d'une VM en un clic**. |
 | R14 | Console : accès à tout ce qui précède, avec état, adresse et nœud de chaque VM et pod, **mis à jour en temps réel**. |
-| R15 | **Kubernetes est la source de vérité** : tout ce que PolyCloud gère est une ressource Kubernetes, relue à chaque requête. Aucune copie ailleurs. Une base n'est autorisée que pour des données techniques (identifiants et mots de passe hachés, sessions, journal). |
+| R15 | **Kubernetes est la source de vérité** : tout ce que Poly-OpenStack gère est une ressource Kubernetes, relue à chaque requête. Aucune copie ailleurs. Une base n'est autorisée que pour des données techniques (identifiants et mots de passe hachés, sessions, journal). |
 | R16 | Conséquences de R15 : on peut redémarrer l'API sans rien perdre ; plusieurs réplicas affichent la même chose ; la console montre toujours l'état réel du cluster. |
 | R17 | **Installation en une ligne** sur le cluster, sans action manuelle avant ni après (hors prérequis Talos, § 3.2), **relançable sans rien casser ni dupliquer**. À la fin : console joignable depuis le réseau de l'école et compte admin existant. |
 
@@ -91,12 +91,12 @@ Aucune modification de la configuration Talos n'est nécessaire. Le script d'ins
 ```
  Réseau école                     Cluster Talos (CNI Cilium)
  ─────────────                    ──────────────────────────────────────────────────────────────
- Navigateur ──HTTPS IP nœud:30443─▶ polycloud-console (Nginx, Service NodePort)
+ Navigateur ──HTTPS IP nœud:30443─▶ polyopenstack-console (Nginx, Service NodePort)
                                      ├─ /          → SPA React
-                                     └─ /api, /ws  → polycloud-api (Quarkus, ×N)
-                                                        │  Impersonate-User: polycloud:<user>
+                                     └─ /api, /ws  → polyopenstack-api (Quarkus, ×N)
+                                                        │  Impersonate-User: polyopenstack:<user>
                                                         ▼
- kubectl ───x509 :6443──────────────────────────▶ kube-apiserver ◀──watch PolyUser── polycloud-operator
+ kubectl ───x509 :6443──────────────────────────▶ kube-apiserver ◀──watch PolyUser── polyopenstack-operator
                                                    (RBAC, ResourceQuota)              (Quarkus, JOSDK)
                                                         │                                   │
                                                         ▼                                   │ crée
@@ -104,7 +104,7 @@ Aucune modification de la configuration Talos n'est nécessaire. Le script d'ins
                                                          ns user-<name> + CCNP tenant : Namespace, ResourceQuota,
  Client externe ──IP nœud:NodePort──▶ Service NodePort ──▶ VM / Pod     LimitRange, RoleBinding,
                                                                          CiliumNetworkPolicy, kubeconfig
- polycloud-api ──JDBC──▶ PostgreSQL (hash mdp, sessions, audit)
+ polyopenstack-api ──JDBC──▶ PostgreSQL (hash mdp, sessions, audit)
  Briques installées : KubeVirt + CDI (VM, images), local-path-provisioner (volumes)
 ```
 
@@ -112,10 +112,10 @@ Aucune modification de la configuration Talos n'est nécessaire. Le script d'ins
 
 | Composant | Rôle | Réplicas |
 |-----------|------|----------|
-| `polycloud-console` | SPA React servie par Nginx, point d'entrée unique (TLS, reverse-proxy `/api` et `/ws`), Service NodePort fixe 30443. Aucun état serveur. | 1 |
-| `polycloud-api` | API REST + WebSocket. **Sans état** (hors PostgreSQL). Toute action utilisateur passe par l'**impersonation**. | 2 |
-| `polycloud-operator` | Contrôleur `PolyUser` : matérialise chaque compte (namespace, quota, RBAC, réseau, kubeconfig). | 1, leader election activée |
-| `polycloud-postgres` | Données techniques uniquement. StatefulSet + PVC `local-path`. | 1 |
+| `polyopenstack-console` | SPA React servie par Nginx, point d'entrée unique (TLS, reverse-proxy `/api` et `/ws`), Service NodePort fixe 30443. Aucun état serveur. | 1 |
+| `polyopenstack-api` | API REST + WebSocket. **Sans état** (hors PostgreSQL). Toute action utilisateur passe par l'**impersonation**. | 2 |
+| `polyopenstack-operator` | Contrôleur `PolyUser` : matérialise chaque compte (namespace, quota, RBAC, réseau, kubeconfig). | 1, leader election activée |
+| `polyopenstack-postgres` | Données techniques uniquement. StatefulSet + PVC `local-path`. | 1 |
 | KubeVirt + CDI | VM (pods `virt-launcher`), import d'images, migration à chaud. | — |
 | local-path-provisioner | StorageClass par défaut `local-path` (RWO). | — |
 | Cilium (existant) | Isolation (`CiliumNetworkPolicy`, `CiliumClusterwideNetworkPolicy`), NodePort. | — |
@@ -146,7 +146,7 @@ Aucune modification de la configuration Talos n'est nécessaire. Le script d'ins
 Monorepo. Java 21, Maven multi-module pour la partie Quarkus.
 
 ```
-polycloud/
+poly-openstack/
 ├── CLAUDE.md
 ├── README.md                    # ligne d'installation en tête, puis choix justifiés
 ├── install.sh                   # la ligne d'installation télécharge et exécute ce script
@@ -156,7 +156,7 @@ polycloud/
 ├── api/                         # API REST + WebSocket (Quarkus)
 ├── console/                     # React + Vite + TypeScript
 ├── deploy/
-│   ├── charts/polycloud/        # chart Helm : CRD, RBAC, api, operator, console, postgres
+│   ├── charts/polyopenstack/        # chart Helm : CRD, RBAC, api, operator, console, postgres
 │   ├── catalog/                 # gabarits (instancetypes) et images (DataSource / DataVolume)
 │   └── addons/                  # versions épinglées de local-path-provisioner, KubeVirt, CDI
 ├── website/                     # page de présentation (statique)
@@ -167,8 +167,8 @@ polycloud/
     └── adr/                     # Architecture Decision Records
 ```
 
-Images publiées sur **GHCR** : `ghcr.io/<org>/polycloud-api`, `polycloud-operator`,
-`polycloud-console`, et le chart Helm en artefact OCI `ghcr.io/<org>/charts/polycloud`.
+Images publiées sur **GHCR** : `ghcr.io/dimmarr/polyopenstack-api`, `polyopenstack-operator`,
+`polyopenstack-console`, et le chart Helm en artefact OCI `ghcr.io/dimmarr/charts/polyopenstack`.
 Build via GitHub Actions ; images Quarkus construites avec `quarkus-container-image-jib`.
 Tag = version semver + `latest`.
 
@@ -180,14 +180,14 @@ Tag = version semver + `latest`.
 
 | Objet | Nom |
 |-------|-----|
-| Groupe API des CRD | `polycloud.polytech.fr` |
-| Namespace système | `polycloud-system` |
-| Namespace des images | `polycloud-images` |
+| Groupe API des CRD | `polyopenstack.polytech.fr` |
+| Namespace système | `polyopenstack-system` |
+| Namespace des images | `polyopenstack-images` |
 | Namespace utilisateur | `user-<name>` |
-| Utilisateur Kubernetes (CN du certificat, impersonation) | `polycloud:<name>` |
-| Groupes Kubernetes | `polycloud:users`, `polycloud:admins` |
-| ClusterRoles | `polycloud-user`, `polycloud-admin`, `polycloud-api`, `polycloud-operator` |
-| Secret kubeconfig | `polycloud-kubeconfig` dans `user-<name>` |
+| Utilisateur Kubernetes (CN du certificat, impersonation) | `polyopenstack:<name>` |
+| Groupes Kubernetes | `polyopenstack:users`, `polyopenstack:admins` |
+| ClusterRoles | `polyopenstack-user`, `polyopenstack-admin`, `polyopenstack-api`, `polyopenstack-operator` |
+| Secret kubeconfig | `polyopenstack-kubeconfig` dans `user-<name>` |
 
 `<name>` : `^[a-z][a-z0-9-]{1,30}$` (doit former un nom de namespace valide).
 
@@ -195,10 +195,10 @@ Tag = version semver + `latest`.
 
 | Label | Sur | Valeur |
 |-------|-----|--------|
-| `app.kubernetes.io/managed-by` | tout ce que PolyCloud crée | `polycloud` |
-| `polycloud.polytech.fr/owner` | namespace et objets d'un utilisateur | `<name>` |
-| `polycloud.polytech.fr/workload` | pods, `virt-launcher`, Services | nom de la VM ou du Deployment |
-| `polycloud.polytech.fr/sg-<sgname>` | pods et VM (template) | `"true"` si le groupe de sécurité est attaché |
+| `app.kubernetes.io/managed-by` | tout ce que Poly-OpenStack crée | `polyopenstack` |
+| `polyopenstack.polytech.fr/owner` | namespace et objets d'un utilisateur | `<name>` |
+| `polyopenstack.polytech.fr/workload` | pods, `virt-launcher`, Services | nom de la VM ou du Deployment |
+| `polyopenstack.polytech.fr/sg-<sgname>` | pods et VM (template) | `"true"` si le groupe de sécurité est attaché |
 
 ---
 
@@ -206,7 +206,7 @@ Tag = version semver + `latest`.
 
 ### 8.1 Rôle
 
-`PolyUser` est une ressource **de portée cluster** qui représente un compte PolyCloud.
+`PolyUser` est une ressource **de portée cluster** qui représente un compte Poly-OpenStack.
 L'**admin** décide (via la console, l'API écrit le `PolyUser`) ; le **contrôleur** (programme) exécute
 et maintient l'état réel conforme à la spec. Dans la doc et le code, on dit « contrôleur PolyUser »,
 pas « opérateur », pour éviter la confusion avec une personne.
@@ -214,7 +214,7 @@ pas « opérateur », pour éviter la confusion avec une personne.
 ### 8.2 Schéma
 
 ```yaml
-apiVersion: polycloud.polytech.fr/v1
+apiVersion: polyopenstack.polytech.fr/v1
 kind: PolyUser
 metadata:
   name: alice
@@ -233,7 +233,7 @@ spec:
 status:
   phase: Ready               # Pending | Ready | Error
   namespace: user-alice
-  kubeconfigSecret: polycloud-kubeconfig
+  kubeconfigSecret: polyopenstack-kubeconfig
   certificateNotAfter: "2027-12-14T00:00:00Z"
   observedGeneration: 3
   conditions: []             # NamespaceReady, QuotaReady, RbacReady, NetworkReady, CredentialsReady
@@ -242,37 +242,37 @@ status:
 - `status` est un subresource ; seul le contrôleur l'écrit.
 - Validation OpenAPI dans la CRD (formats de quantités, regex du nom, `role` enum).
 - Les classes Java vivent dans `model/` ; le YAML de la CRD est généré par l'extension et copié
-  dans le chart (`deploy/charts/polycloud/crds/`).
+  dans le chart (`deploy/charts/polyopenstack/crds/`).
 
 ### 8.3 Réconciliation (idempotente, ordre fixe)
 
 Pour chaque `PolyUser` de `role: user` :
 
 1. **Namespace** `user-<name>`, labels :
-   `polycloud.polytech.fr/owner=<name>`,
+   `polyopenstack.polytech.fr/owner=<name>`,
    `pod-security.kubernetes.io/enforce=baseline` (interdit les pods privilégiés créés via kubectl).
-2. **ResourceQuota** `polycloud-quota` depuis `spec.quota`, avec en plus
+2. **ResourceQuota** `polyopenstack-quota` depuis `spec.quota`, avec en plus
    `services.loadbalancers: 0`.
-3. **LimitRange** `polycloud-defaults` : requests/limits par défaut pour les conteneurs (sinon un pod
+3. **LimitRange** `polyopenstack-defaults` : requests/limits par défaut pour les conteneurs (sinon un pod
    sans requests est refusé par le quota). Valeurs dans la config du contrôleur.
-4. **RoleBinding** `polycloud-user` → ClusterRole `polycloud-user`, sujet `User polycloud:<name>`.
+4. **RoleBinding** `polyopenstack-user` → ClusterRole `polyopenstack-user`, sujet `User polyopenstack:<name>`.
    Absent si `suspended: true`.
-5. **CiliumClusterwideNetworkPolicy** `polycloud-tenant-<name>` (deny inter-tenants) et
+5. **CiliumClusterwideNetworkPolicy** `polyopenstack-tenant-<name>` (deny inter-tenants) et
    **CiliumNetworkPolicy** de base (§ 10.1).
-6. **Identifiants** : si le Secret `polycloud-kubeconfig` est absent ou expire dans moins de
+6. **Identifiants** : si le Secret `polyopenstack-kubeconfig` est absent ou expire dans moins de
    30 jours → génération d'une clé, CSR, approbation, construction du kubeconfig (§ 9.3).
 7. Mise à jour du `status`.
 
-Pour `role: admin` : ClusterRoleBinding `polycloud-admin-<name>` → `polycloud-admin`, kubeconfig
-stocké dans `polycloud-system` (Secret `polycloud-kubeconfig-<name>`). Pas de namespace ni de quota.
+Pour `role: admin` : ClusterRoleBinding `polyopenstack-admin-<name>` → `polyopenstack-admin`, kubeconfig
+stocké dans `polyopenstack-system` (Secret `polyopenstack-kubeconfig-<name>`). Pas de namespace ni de quota.
 
 **Suppression** : tous les objets namespacés portent une `ownerReference` vers le `PolyUser` ; le
 Namespace aussi, ce qui supprime son contenu en cascade. Un finalizer
-`polycloud.polytech.fr/cleanup` supprime ce qui n'est pas couvert (ClusterRoleBinding admin, CSR
+`polyopenstack.polytech.fr/cleanup` supprime ce qui n'est pas couvert (ClusterRoleBinding admin, CSR
 restante, CCNP du tenant). Les lignes PostgreSQL orphelines sont purgées par l'API elle-même
 (ADR 0003), le contrôleur n'appelle jamais l'API. Note : un certificat x509
 ne se révoque pas ; une fois le RoleBinding supprimé, il ne donne plus que les droits du groupe
-`polycloud:users` (lecture du catalogue). Un nom supprimé ne peut pas être réutilisé avant
+`polyopenstack:users` (lecture du catalogue). Un nom supprimé ne peut pas être réutilisé avant
 l'expiration de ses certificats (ADR 0006).
 
 Le contrôleur tourne avec **leader election** (une seule instance active, 1 réplica par défaut).
@@ -287,20 +287,20 @@ Le contrôleur tourne avec **leader election** (une seule instance active, 1 ré
 l'API Kubernetes **en impersonant** l'utilisateur :
 
 ```
-Impersonate-User:  polycloud:alice
-Impersonate-Group: polycloud:users
+Impersonate-User:  polyopenstack:alice
+Impersonate-Group: polyopenstack:users
 ```
 
 Un utilisateur qui forge une requête vers le namespace d'un autre reçoit donc un `403` **de
-Kubernetes**. Le kubeconfig téléchargé porte la même identité (`CN=polycloud:alice`,
-`O=polycloud:users`) : mêmes droits que la console (R2).
+Kubernetes**. Le kubeconfig téléchargé porte la même identité (`CN=polyopenstack:alice`,
+`O=polyopenstack:users`) : mêmes droits que la console (R2).
 
-L'admin est traité de la même façon : impersonation de `polycloud:<admin>` avec le groupe
-`polycloud:admins`, lié à la ClusterRole `polycloud-admin`.
+L'admin est traité de la même façon : impersonation de `polyopenstack:<admin>` avec le groupe
+`polyopenstack:admins`, lié à la ClusterRole `polyopenstack-admin`.
 
 ### 9.2 ClusterRoles
 
-`polycloud-user` (liée par RoleBinding dans **son** namespace uniquement) :
+`polyopenstack-user` (liée par RoleBinding dans **son** namespace uniquement) :
 
 | Groupe API | Ressources | Verbes |
 |------------|------------|--------|
@@ -313,42 +313,42 @@ L'admin est traité de la même façon : impersonation de `polycloud:<admin>` av
 | `cilium.io` | ciliumnetworkpolicies | tout **sauf** la politique de base (protégée, voir § 10.1) |
 | `snapshot.storage.k8s.io` | volumesnapshots | tout (bonus) |
 
-Plus, via un Role dans `polycloud-images` lié au groupe `polycloud:users` :
+Plus, via un Role dans `polyopenstack-images` lié au groupe `polyopenstack:users` :
 `cdi.kubevirt.io/datavolumes/source` (create) et lecture des `datasources`, nécessaires au clonage
 d'une image vers le namespace de l'utilisateur.
 
-Et en lecture au niveau cluster (ClusterRoleBinding au groupe `polycloud:users`) :
+Et en lecture au niveau cluster (ClusterRoleBinding au groupe `polyopenstack:users`) :
 `instancetype.kubevirt.io/virtualmachineclusterinstancetypes`,
 `virtualmachineclusterpreferences` (get, list, watch).
 
 L'utilisateur n'a **aucun** droit sur `polyusers`, `rolebindings`, `resourcequotas` (écriture),
 `namespaces` (R4).
 
-`polycloud-admin` : tout sur `polyusers`, lecture/écriture sur les ressources ci-dessus dans tous
+`polyopenstack-admin` : tout sur `polyusers`, lecture/écriture sur les ressources ci-dessus dans tous
 les namespaces, lecture de `nodes` et des métriques, `virtualmachineinstancemigrations` (create),
 gestion des instancetypes et du catalogue d'images.
 
-`polycloud-api` (ServiceAccount de l'API) :
+`polyopenstack-api` (ServiceAccount de l'API) :
 - `impersonate` sur `users` (sans restriction de nom possible) et sur `groups` avec
-  `resourceNames: [polycloud:users, polycloud:admins]` ;
+  `resourceNames: [polyopenstack:users, polyopenstack:admins]` ;
 - `list`/`watch` cluster-wide des types diffusés en temps réel (§ 11.3) ;
 - `get`/`list` sur `polyusers` (vérifier qu'un compte existe à la connexion et avant toute
   impersonation) et `create` sur `polyusers` (uniquement pour le compte admin initial, § 9.5) ;
-- `get` sur les Secrets `polycloud-bootstrap` et de clé JWT dans `polycloud-system`
+- `get` sur les Secrets `polyopenstack-bootstrap` et de clé JWT dans `polyopenstack-system`
   (Role namespacé, `resourceNames` explicites).
 
-> **Règle de sécurité dans le code de l'API** : n'impersoner que des noms `polycloud:<name>`
+> **Règle de sécurité dans le code de l'API** : n'impersoner que des noms `polyopenstack:<name>`
 > correspondant à un `PolyUser` existant, jamais une valeur venant du client. Kubernetes ne peut
 > pas restreindre l'impersonation par préfixe ; c'est le seul contrôle applicatif autorisé.
 
-`polycloud-operator` (ServiceAccount du contrôleur) : gestion des namespaces, quotas, limitranges,
-rolebindings, clusterrolebindings (limités aux noms `polycloud-admin-*`), CNP, secrets ;
+`polyopenstack-operator` (ServiceAccount du contrôleur) : gestion des namespaces, quotas, limitranges,
+rolebindings, clusterrolebindings (limités aux noms `polyopenstack-admin-*`), CNP, secrets ;
 `certificatesigningrequests` (create, get, delete) et `/approval` (update) ; `approve` sur
 `signers` `kubernetes.io/kube-apiserver-client`.
 
 > **Règle de sécurité dans le code du contrôleur** : n'approuver que les CSR qu'il a lui-même
-> créées, dont le sujet est exactement `CN=polycloud:<name>` et `O=polycloud:users` (ou
-> `polycloud:admins` si `role: admin`). Ce droit d'approbation permettrait sinon d'émettre un
+> créées, dont le sujet est exactement `CN=polyopenstack:<name>` et `O=polyopenstack:users` (ou
+> `polyopenstack:admins` si `role: admin`). Ce droit d'approbation permettrait sinon d'émettre un
 > certificat `system:masters`.
 
 ### 9.3 Émission du kubeconfig
@@ -357,10 +357,10 @@ rolebindings, clusterrolebindings (limités aux noms `polycloud-admin-*`), CNP, 
 2. Créer une `CertificateSigningRequest` (`signerName: kubernetes.io/kube-apiserver-client`,
    `usages: [client auth]`, `expirationSeconds: 7776000` (90 jours, ADR 0006)).
 3. L'approuver, attendre `status.certificate`.
-4. Construire le kubeconfig : `server` = valeur de config `polycloud.kube.public-url` (ex.
+4. Construire le kubeconfig : `server` = valeur de config `polyopenstack.kube.public-url` (ex.
    `https://<IP nœud control plane>:6443`), CA du cluster, certificat + clé, contexte avec
    `namespace: user-<name>`.
-5. Écrire le Secret `polycloud-kubeconfig` ; supprimer la CSR.
+5. Écrire le Secret `polyopenstack-kubeconfig` ; supprimer la CSR.
 
 **Vérifié sur Talos** (2026-12-14) : le kube-controller-manager tourne avec
 `--cluster-signing-cert-file/--cluster-signing-key-file` et `--controllers=*`, le signer
@@ -381,7 +381,7 @@ rolebindings, clusterrolebindings (limités aux noms `polycloud-admin-*`), CNP, 
 
 Au démarrage, l'API (idempotent, sûr avec plusieurs réplicas) : si aucun `PolyUser` `role: admin`
 n'existe, crée `PolyUser admin` et son mot de passe depuis le Secret
-`polycloud-system/polycloud-bootstrap` (clé `password`). Ce Secret est généré par `install.sh`
+`polyopenstack-system/polyopenstack-bootstrap` (clé `password`). Ce Secret est généré par `install.sh`
 s'il n'existe pas, jamais régénéré ensuite. `install.sh` affiche l'URL et la commande pour lire le
 mot de passe.
 
@@ -392,14 +392,14 @@ mot de passe.
 ### 10.1 Politique de base (« tout fermé »)
 
 **Isolation inter-tenants (ADR 0009)** : le contrôleur crée une `CiliumClusterwideNetworkPolicy`
-`polycloud-tenant-<name>` (portée cluster, aucun droit utilisateur dessus) qui sélectionne les
+`polyopenstack-tenant-<name>` (portée cluster, aucun droit utilisateur dessus) qui sélectionne les
 endpoints de `user-<name>` et pose des règles **`ingressDeny` / `egressDeny`** vers tout endpoint
-d'un autre namespace utilisateur (label de namespace `polycloud.polytech.fr/owner` ≠ `<name>`) et
+d'un autre namespace utilisateur (label de namespace `polyopenstack.polytech.fr/owner` ≠ `<name>`) et
 `egressDeny` vers `host` / `remote-node`. Les règles deny l'emportent sur toute règle allow écrite
 par l'utilisateur : l'isolation ne dépend plus de ce qu'il crée dans son namespace.
 
-**Politique de base** : créée par le contrôleur dans chaque `user-<name>`, nom `polycloud-baseline`, label
-`polycloud.polytech.fr/protected=true`. Elle sélectionne tous les endpoints du namespace et
+**Politique de base** : créée par le contrôleur dans chaque `user-<name>`, nom `polyopenstack-baseline`, label
+`polyopenstack.polytech.fr/protected=true`. Elle sélectionne tous les endpoints du namespace et
 n'autorise que :
 
 - **ingress** : depuis le même namespace uniquement ;
@@ -410,10 +410,10 @@ Tout le reste est refusé, en particulier tout trafic venant d'un autre namespac
 et l'accès à l'API Kubernetes et aux nœuds depuis les charges. Les pods utilisateurs ont
 `automountServiceAccountToken: false` par défaut (défini par l'API à la création).
 
-Protection : la ClusterRole `polycloud-user` donne les droits CNP ; pour empêcher la modification
-de `polycloud-baseline` via kubectl, une `ValidatingAdmissionPolicy` (native, pas de webhook)
-refuse update/delete des CNP portant `polycloud.polytech.fr/protected=true` pour le groupe
-`polycloud:users`. Une seconde `ValidatingAdmissionPolicy` refuse pour ce groupe les Services avec
+Protection : la ClusterRole `polyopenstack-user` donne les droits CNP ; pour empêcher la modification
+de `polyopenstack-baseline` via kubectl, une `ValidatingAdmissionPolicy` (native, pas de webhook)
+refuse update/delete des CNP portant `polyopenstack.polytech.fr/protected=true` pour le groupe
+`polyopenstack:users`. Une seconde `ValidatingAdmissionPolicy` refuse pour ce groupe les Services avec
 `externalIPs` (CVE-2020-8554), de type `LoadBalancer` ou `ExternalName`.
 
 ### 10.2 Groupes de sécurité
@@ -423,14 +423,14 @@ Un groupe de sécurité = une `CiliumNetworkPolicy` nommée `sg-<sgname>` :
 ```yaml
 spec:
   endpointSelector:
-    matchLabels: { polycloud.polytech.fr/sg-web: "true" }
+    matchLabels: { polyopenstack.polytech.fr/sg-web: "true" }
   ingress:
     - fromEntities: [world]          # source « Internet / réseau école »
       toPorts: [{ ports: [{ port: "22", protocol: TCP }] }]
 ```
 
 Sources proposées dans la console : `world` (extérieur du cluster) ou « même namespace ».
-Attacher un groupe à une charge = ajouter le label `polycloud.polytech.fr/sg-<sgname>: "true"`
+Attacher un groupe à une charge = ajouter le label `polyopenstack.polytech.fr/sg-<sgname>: "true"`
 au template de la VM ou du Deployment.
 
 **À vérifier sur le cluster** : le trafic NodePort venant de l'extérieur est bien vu avec
@@ -440,7 +440,7 @@ port à `world` n'ouvre rien aux autres namespaces. Test e2e dédié (§ 14).
 ### 10.3 Exposition (« IP flottante »)
 
 Pas d'IP disponible : l'équivalent d'une IP flottante est un **Service `NodePort`**. L'API crée
-`Service type: NodePort` sélectionnant `polycloud.polytech.fr/workload=<name>`, port choisi par
+`Service type: NodePort` sélectionnant `polyopenstack.polytech.fr/workload=<name>`, port choisi par
 Kubernetes dans 30000–32767, comptabilisé par le quota `services.nodeports`. La console affiche
 l'adresse `<IP d'un nœud>:<nodePort>`. Pour être joignable, le port doit aussi être ouvert par un
 groupe de sécurité ; la console propose de le créer dans la même action.
@@ -452,9 +452,9 @@ contrainte imposée par notre plage d'IP. Si une IP se libère : Cilium LB-IPAM 
 ### 10.4 Entrée de la console
 
 Pas d'Ingress (Cilium Ingress désactivé sur le cluster, ADR 0008). Le Nginx de la console est le
-point d'entrée unique : `/` → SPA, `/api` et `/ws` → Service ClusterIP `polycloud-api`. Il est
+point d'entrée unique : `/` → SPA, `/api` et `/ws` → Service ClusterIP `polyopenstack-api`. Il est
 exposé par un Service `NodePort` **fixe** : `https://<IP nœud>:30443` (30080 redirige vers HTTPS).
-TLS terminé par Nginx : certificat auto-signé généré par `install.sh` (Secret `polycloud-tls`,
+TLS terminé par Nginx : certificat auto-signé généré par `install.sh` (Secret `polyopenstack-tls`,
 SAN = IP du nœud), remplaçable.
 
 ---
@@ -495,7 +495,7 @@ champ `problem` dans les DTO de VM et de charges, alimenté par les conditions e
 ### 11.3 Temps réel (R14)
 
 - WebSocket `/ws/events` (`quarkus-websockets-next`), authentifié par le cookie JWT.
-- Chaque réplica de l'API ouvre des **watches** (ServiceAccount `polycloud-api`) sur : pods,
+- Chaque réplica de l'API ouvre des **watches** (ServiceAccount `polyopenstack-api`) sur : pods,
   virtualmachines, virtualmachineinstances, deployments, persistentvolumeclaims, services,
   datavolumes, virtualmachineinstancemigrations, nodes.
 - Chaque événement est envoyé **uniquement** aux sessions dont le namespace correspond (toutes pour
@@ -516,7 +516,7 @@ Utilisateur (namespace implicite = celui de l'utilisateur connecté ; un admin p
 | GET | `/me/quota` | Limites et consommation (`ResourceQuota.status`) |
 | GET | `/me/kubeconfig` | Télécharge le kubeconfig (lu dans le Secret via impersonation) |
 | GET | `/flavors` | Gabarits (instancetypes) |
-| GET | `/images` | Images disponibles (DataSource de `polycloud-images`) |
+| GET | `/images` | Images disponibles (DataSource de `polyopenstack-images`) |
 | GET/POST | `/vms` | Lister / créer `{name, image, flavor, sshPublicKey, volumes[], securityGroups[]}` |
 | GET/DELETE | `/vms/{name}` | Détail (état, IP, nœud) / supprimer |
 | POST | `/vms/{name}/start`, `/stop`, `/restart` | Subresources KubeVirt |
@@ -530,7 +530,7 @@ Utilisateur (namespace implicite = celui de l'utilisateur connecté ; un admin p
 | GET/POST/DELETE | `/exposures`, `/exposures/{name}` | Services NodePort |
 
 Admin (`/admin/...`, rôle admin requis côté API **et** droits Kubernetes via le groupe
-`polycloud:admins`) :
+`polyopenstack:admins`) :
 
 | Méthode | Chemin | Action |
 |---------|--------|--------|
@@ -571,12 +571,12 @@ LimitRange/quota ou documenter la limite.
 ### 12.1 La ligne
 
 ```bash
-curl -sfL https://raw.githubusercontent.com/<org>/polycloud/main/install.sh | sh
+curl -sfL https://raw.githubusercontent.com/DimMarr/poly-openstack/main/install.sh | sh
 ```
 
 Exécutée depuis une machine qui a `kubectl`, `helm` et `openssl`, avec un kubeconfig admin.
 Comme le script est lu sur l'entrée standard, il n'a **pas** de copie locale du dépôt : il installe
-le chart publié en OCI (`oci://ghcr.io/<org>/charts/polycloud`) et applique les manifestes du
+le chart publié en OCI (`oci://ghcr.io/dimmarr/charts/polyopenstack`) et applique les manifestes du
 catalogue depuis les URL brutes épinglées sur le tag de version (ADR 0014).
 
 ### 12.2 Étapes de `install.sh` (toutes idempotentes)
@@ -588,11 +588,11 @@ catalogue depuis les URL brutes épinglées sur le tag de version (ADR 0014).
 3. **KubeVirt** : manifest opérateur épinglé + CR `KubeVirt` (adopte le CR existant). `kubectl wait`
    sur `Available`. Si aucun nœud n'expose `devices.kubevirt.io/kvm` : `useEmulation: true`.
 4. **CDI** : manifest épinglé + CR `CDI`. `kubectl wait`.
-5. **Catalogue** : `polycloud-images` + `DataVolume`/`DataSource` pour 2 images légères
-   (Debian 12 genericcloud, Alpine cloud-init) + instancetypes `polycloud-small|medium|large`.
-6. **Secrets générés s'ils n'existent pas** : `polycloud-bootstrap` (mot de passe admin),
-   `polycloud-jwt`, `polycloud-postgres`, `polycloud-tls`.
-7. **PolyCloud** : `helm upgrade --install polycloud oci://…` (CRD, RBAC,
+5. **Catalogue** : `polyopenstack-images` + `DataVolume`/`DataSource` pour 2 images légères
+   (Debian 12 genericcloud, Alpine cloud-init) + instancetypes `polyopenstack-small|medium|large`.
+6. **Secrets générés s'ils n'existent pas** : `polyopenstack-bootstrap` (mot de passe admin),
+   `polyopenstack-jwt`, `polyopenstack-postgres`, `polyopenstack-tls`.
+7. **Poly-OpenStack** : `helm upgrade --install polyopenstack oci://…` (CRD, RBAC,
    ValidatingAdmissionPolicies, PostgreSQL, contrôleur, API, console). `--wait`.
 8. Affiche l'URL `https://<IP du nœud>:30443` et la commande de lecture du mot de passe admin.
 
@@ -623,7 +623,7 @@ Automatisés dans `tests/e2e/` (script bash + kubectl + curl, ou JUnit), exécut
 | T1 | Créer `alice` → namespace, quota, RoleBinding, CNP, kubeconfig présents (R1, R2) |
 | T2 | Avec le kubeconfig d'alice : `kubectl get pods -n user-bob` → `Forbidden` (R4) |
 | T3 | Via l'API connecté en alice, requête forgée `?namespace=user-bob` → `403` venant de Kubernetes (R4) |
-| T4 | Alice tente `kubectl edit resourcequota` et `kubectl delete cnp polycloud-baseline` → refusé (R4, R5) |
+| T4 | Alice tente `kubectl edit resourcequota` et `kubectl delete cnp polyopenstack-baseline` → refusé (R4, R5) |
 | T5 | Dépasser le quota de VM → `409 QUOTA_EXCEEDED` avec message lisible (R3, R6) |
 | T6 | Pod d'alice → pod de bob (curl) : bloqué ; pod d'alice → pod d'alice : OK (R5) |
 | T7 | Groupe de sécurité port 22 `world` + exposition NodePort → SSH vers la VM depuis l'extérieur OK ; depuis un pod de bob : bloqué (R12, R5) |
@@ -690,3 +690,4 @@ Automatisés dans `tests/e2e/` (script bash + kubectl + curl, ou JUnit), exécut
 | 2026-12-14 | Certificats 90 jours, pas de réutilisation d'un nom supprimé ([0006](adr/0006-user-credentials-x509-csr.md)). |
 | 2026-12-14 | Chart publié en OCI, aucun prérequis Talos ([0014](adr/0014-one-line-installation.md)). |
 | 2026-12-14 | Un seul nœud, contrainte définitive : migration implémentée, refusée avec un message clair ([0015](adr/0015-single-node-cluster.md)). |
+| 2026-12-14 | Projet renommé Poly-OpenStack, identifiant technique `polyopenstack` ([0017](adr/0017-project-name-poly-openstack.md)). |

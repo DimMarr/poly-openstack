@@ -1,0 +1,2 @@
+Poly-OpenStack console: https://<node IP>:{{ .Values.console.nodePorts.https }}
+Admin password: kubectl -n {{ .Release.Namespace }} get secret polyopenstack-bootstrap -o jsonpath='{.data.password}' | base64 -d

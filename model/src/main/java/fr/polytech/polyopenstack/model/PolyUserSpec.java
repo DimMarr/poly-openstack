@@ -1,4 +1,4 @@
-package fr.polytech.polycloud.model;
+package fr.polytech.polyopenstack.model;
 
 import io.fabric8.generator.annotation.Pattern;
 import io.fabric8.generator.annotation.Required;

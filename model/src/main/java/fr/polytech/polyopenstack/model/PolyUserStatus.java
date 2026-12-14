@@ -1,4 +1,4 @@
-package fr.polytech.polycloud.model;
+package fr.polytech.polyopenstack.model;
 
 import io.fabric8.kubernetes.api.model.Condition;
 import java.util.ArrayList;

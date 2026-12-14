@@ -21,7 +21,7 @@ no longer publishes `io.fabric8:kubevirt-client` (checked: 404 for 7.8.0).
   rarely used kinds. The `kubevirt-client` cited in the initial spec is not available.
 - **Console**: React + Vite + TypeScript + TanStack Query + React Router, served by unprivileged
   Nginx.
-- **Images**: GHCR (`ghcr.io/<owner>/polycloud-{api,operator,console}`), built by GitHub Actions;
+- **Images**: GHCR (`ghcr.io/<owner>/polyopenstack-{api,operator,console}`), built by GitHub Actions;
   Quarkus images via `quarkus-container-image-jib`. The Helm chart is published as an OCI
   artifact on GHCR too (see [0014](0014-one-line-installation.md)).
 - `model/` is indexed with Jandex so the operator SDK can introspect `PolyUser`.

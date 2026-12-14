@@ -1,5 +1,5 @@
 apiVersion: v2
-name: polycloud
+name: polyopenstack
 description: Self-service private cloud on Kubernetes (API, PolyUser controller, console, PostgreSQL)
 type: application
 version: 0.1.0

@@ -12,14 +12,14 @@ refused by Kubernetes itself, and the downloaded kubeconfig must grant exactly t
 ## Decision
 
 Every Kubernetes call made for a user uses a per-request client with
-`Impersonate-User: polycloud:<name>` and `Impersonate-Group: polycloud:users|polycloud:admins`.
-The `polycloud-api` ServiceAccount itself only has: `impersonate` on users and on the two groups
+`Impersonate-User: polyopenstack:<name>` and `Impersonate-Group: polyopenstack:users|polyopenstack:admins`.
+The `polyopenstack-api` ServiceAccount itself only has: `impersonate` on users and on the two groups
 (`resourceNames`), `get/list/create` on `polyusers` (bootstrap admin), `get` on its own Secrets,
 and cluster-wide `list/watch` of the kinds streamed in real time ([0013](0013-real-time-events.md)).
 
 The only application-side check allowed: the impersonated name is the JWT `sub`, after checking
 that the `PolyUser` exists, is not suspended and has the role carried by the group.
-Admins are impersonated too (group `polycloud:admins` bound to ClusterRole `polycloud-admin`).
+Admins are impersonated too (group `polyopenstack:admins` bound to ClusterRole `polyopenstack-admin`).
 
 ## Consequences
 

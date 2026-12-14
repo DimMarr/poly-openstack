@@ -21,3 +21,4 @@ Format and rules: [0001](0001-record-architecture-decisions.md). New ADR: copy
 | [0014](0014-one-line-installation.md) | install.sh + OCI chart, no Talos prerequisite | Accepted |
 | [0015](0015-single-node-cluster.md) | Single node (permanent): migration implemented, refused clearly | Accepted |
 | [0016](0016-node-resources-without-metrics-server.md) | Node view without metrics-server | Accepted |
+| [0017](0017-project-name-poly-openstack.md) | Project name Poly-OpenStack, identifier `polyopenstack` | Accepted |

@@ -19,18 +19,18 @@ Separately, a user able to create Services can set `spec.externalIPs` and interc
 
 For each tenant the controller writes:
 
-1. A **CiliumClusterwideNetworkPolicy** `polycloud-tenant-<name>` (cluster-scoped, users have no
+1. A **CiliumClusterwideNetworkPolicy** `polyopenstack-tenant-<name>` (cluster-scoped, users have no
    right on it) selecting the endpoints of `user-<name>`, with `ingressDeny` and `egressDeny`
-   towards any endpoint whose namespace carries `polycloud.polytech.fr/owner` and is not
+   towards any endpoint whose namespace carries `polyopenstack.polytech.fr/owner` and is not
    `user-<name>`, and `egressDeny` to `host`/`remote-node` (node services). Deny rules win over
    any allow rule a user may write.
-2. The namespaced **baseline** `polycloud-baseline` (default deny; allow intra-namespace,
+2. The namespaced **baseline** `polyopenstack-baseline` (default deny; allow intra-namespace,
    kube-dns, and egress to `world`), still protected by a ValidatingAdmissionPolicy for comfort.
 
 Security groups remain namespaced CNPs `sg-<name>` matched by pod labels
 (ARCHITECTURE.md section 10.2).
 
-A ValidatingAdmissionPolicy bound to group `polycloud:users` also refuses Services with
+A ValidatingAdmissionPolicy bound to group `polyopenstack:users` also refuses Services with
 `externalIPs`, `type: LoadBalancer` (also quota 0) or `ExternalName`.
 
 ## Consequences

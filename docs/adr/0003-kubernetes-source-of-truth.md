@@ -6,7 +6,7 @@
 
 ## Context
 
-Everything PolyCloud manages must be a Kubernetes resource, re-read on every request. A database
+Everything Poly-OpenStack manages must be a Kubernetes resource, re-read on every request. A database
 is allowed for technical data only, must be deployed by the install line and survive restarts.
 
 ## Decision

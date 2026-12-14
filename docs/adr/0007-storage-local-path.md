@@ -38,7 +38,7 @@ We install **rancher/local-path-provisioner** (pinned, `deploy/addons/versions.e
 `local-path` StorageClass (`WaitForFirstConsumer`, `reclaimPolicy: Delete`) marked default, data
 under `/var/local-path-provisioner` (writable on Talos). VM disks use `volumeMode: Filesystem`
 (KubeVirt `disk.img`), containers and PostgreSQL use the same class.
-The StorageClass names used by PolyCloud are chart values (`storage.vmClass`,
+The StorageClass names used by Poly-OpenStack are chart values (`storage.vmClass`,
 `storage.containerClass`) so a shared storage can be plugged in later without code changes.
 
 ## Consequences

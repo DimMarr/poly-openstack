@@ -12,12 +12,12 @@ KubeVirt v1.10.0 already deploys 65 common `VirtualMachineClusterInstancetype`s
 
 ## Decision
 
-- **Images**: namespace `polycloud-images`, one `DataVolume` (HTTP import, pinned URL and
+- **Images**: namespace `polyopenstack-images`, one `DataVolume` (HTTP import, pinned URL and
   checksum) + one `DataSource` per image. Two small cloud images: **Debian 12 genericcloud**
   (~2 GiB virtual) and **Alpine (nocloud, cloud-init)** (<1 GiB). Ubuntu 24.04 minimal is an
   optional third entry. VMs clone the `DataSource` through `dataVolumeTemplates`.
-- **Flavors**: our own `VirtualMachineClusterInstancetype`s `polycloud-small|medium|large`
-  labelled `polycloud.polytech.fr/flavor=true`; the API lists only labelled ones, the admin
+- **Flavors**: our own `VirtualMachineClusterInstancetype`s `polyopenstack-small|medium|large`
+  labelled `polyopenstack.polytech.fr/flavor=true`; the API lists only labelled ones, the admin
   manages them from the console. Sizes fit the node: small 1 vCPU/512 MiB, medium 1 vCPU/1 GiB,
   large 2 vCPU/2 GiB; root disk 5 GiB.
 - Network: pod network, `masquerade`; SSH key via `cloudInitNoCloud`.

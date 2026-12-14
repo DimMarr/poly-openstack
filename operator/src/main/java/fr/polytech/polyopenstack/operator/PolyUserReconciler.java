@@ -1,6 +1,6 @@
-package fr.polytech.polycloud.operator;
+package fr.polytech.polyopenstack.operator;
 
-import fr.polytech.polycloud.model.PolyUser;
+import fr.polytech.polyopenstack.model.PolyUser;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import io.javaoperatorsdk.operator.api.reconciler.ControllerConfiguration;
 import io.javaoperatorsdk.operator.api.reconciler.Reconciler;

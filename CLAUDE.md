@@ -1,4 +1,4 @@
-# PolyCloud
+# Poly-OpenStack
 
 Cloud privé en libre-service sur Kubernetes (projet DO4, Polytech Montpellier) : console React,
 API REST Quarkus, contrôleur Quarkus `PolyUser`, VM via KubeVirt, sur un cluster Talos avec Cilium.
@@ -13,12 +13,12 @@ Le sujet officiel : `docs/2026-do4-kubevirt-projet-polycloud.pdf`.
    volumes…) hors Kubernetes. PostgreSQL ne contient que `credentials`, `sessions`, `audit_log`.
    Pas de cache pour répondre aux `GET` : chaque lecture interroge l'API Kubernetes.
 2. **Kubernetes applique les droits.** Toute requête de la console vers Kubernetes passe par un
-   client **impersoné** (`polycloud:<name>` + groupe `polycloud:users` ou `polycloud:admins`).
+   client **impersoné** (`polyopenstack:<name>` + groupe `polyopenstack:users` ou `polyopenstack:admins`).
    Ne jamais utiliser le ServiceAccount de l'API pour agir au nom d'un utilisateur. Ne jamais
    impersoner une valeur fournie par le client : uniquement le `sub` du JWT, après vérification
    que le `PolyUser` existe.
 3. **Le contrôleur n'approuve que ses propres CSR**, avec un sujet exactement
-   `CN=polycloud:<name>`, `O=polycloud:users|polycloud:admins`.
+   `CN=polyopenstack:<name>`, `O=polyopenstack:users|polyopenstack:admins`.
 4. **Tout est idempotent** : réconciliation, `install.sh`, création du compte admin initial.
    Relancer ne doit ni casser ni dupliquer.
 5. **Pas d'IP flottante** : exposition par Service `NodePort`, jamais `LoadBalancer`, jamais
@@ -53,22 +53,22 @@ Le sujet officiel : `docs/2026-do4-kubevirt-projet-polycloud.pdf`.
   (`java-generator-maven-plugin`) ou `GenericKubernetesResource` — `io.fabric8:kubevirt-client`
   n'existe plus en fabric8 7.x.
 - La CRD `PolyUser` est générée par le build du contrôleur
-  (`operator/target/kubernetes/polyusers.polycloud.polytech.fr-v1.yml`) et copiée dans
-  `deploy/charts/polycloud/crds/` (par la CI ; à recopier à la main si `model/` change).
+  (`operator/target/kubernetes/polyusers.polyopenstack.polytech.fr-v1.yml`) et copiée dans
+  `deploy/charts/polyopenstack/crds/` (par la CI ; à recopier à la main si `model/` change).
 - Console : React + Vite + TypeScript + TanStack Query + React Router, servie par Nginx qui
   reverse-proxy `/api` et `/ws` (`console/nginx.conf`).
-- Déploiement : chart Helm `deploy/charts/polycloud` (publié en OCI sur GHCR), `install.sh`
+- Déploiement : chart Helm `deploy/charts/polyopenstack` (publié en OCI sur GHCR), `install.sh`
   POSIX `sh` (versions épinglées en tête, synchronisées avec `deploy/addons/versions.env`).
 - Images et chart : `ghcr.io/dimmarr/…` (GHCR exige des minuscules), construits par
-  `.github/workflows/ci.yml`. Dépôt : https://github.com/DimMarr/polycloud.
+  `.github/workflows/ci.yml`. Dépôt : https://github.com/DimMarr/poly-openstack.
 
 ## Conventions
 
 - Code, identifiants, commentaires, commits, ADR et README en anglais. `docs/ARCHITECTURE.md`
   reste en français. Messages d'erreur renvoyés à la console : langue à décider (§ 16).
 - Commits : Conventional Commits, une seule ligne.
-- Noms et labels Kubernetes : § 7 de la spec (groupe `polycloud.polytech.fr`, namespaces
-  `user-<name>`, label `app.kubernetes.io/managed-by=polycloud` sur tout objet créé).
+- Noms et labels Kubernetes : § 7 de la spec (groupe `polyopenstack.polytech.fr`, namespaces
+  `user-<name>`, label `app.kubernetes.io/managed-by=polyopenstack` sur tout objet créé).
 - Chaque fonctionnalité est livrée avec son test d'acceptation de la § 14 dans
   `tests/e2e/tN.sh`.
 
@@ -79,8 +79,8 @@ Le sujet officiel : `docs/2026-do4-kubevirt-projet-polycloud.pdf`.
 ./mvnw quarkus:dev -pl api            # API en dev (kubeconfig local, PostgreSQL Dev Services)
 ./mvnw quarkus:dev -pl operator       # contrôleur en dev
 cd console && npm run dev             # console (proxy /api et /ws vers :8080)
-helm lint deploy/charts/polycloud     # chart
+helm lint deploy/charts/polyopenstack     # chart
 sh -n install.sh                      # syntaxe du script d'installation
-POLYCLOUD_SRC=$PWD POLYCLOUD_CHART=deploy/charts/polycloud ./install.sh   # installe depuis le dépôt (modifie le cluster)
+POLYOPENSTACK_SRC=$PWD POLYOPENSTACK_CHART=deploy/charts/polyopenstack ./install.sh   # installe depuis le dépôt (modifie le cluster)
 tests/e2e/run.sh [T1 …]               # tests d'acceptation
 ```

@@ -12,7 +12,7 @@ The cluster has one node IP (162.38.112.223) and no free address range, so no `L
 ## Decision
 
 Exposing a workload creates a `Service type: NodePort` selecting
-`polycloud.polytech.fr/workload=<name>`, port allocated by Kubernetes, counted by the
+`polyopenstack.polytech.fr/workload=<name>`, port allocated by Kubernetes, counted by the
 `services.nodeports` quota. The console shows `<node IP>:<nodePort>` and offers to create the
 matching security group (the port must also be opened to `world`). `externalTrafficPolicy:
 Cluster` (single node: source IP is preserved anyway).
