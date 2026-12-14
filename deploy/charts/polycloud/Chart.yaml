@@ -1,0 +1,6 @@
+apiVersion: v2
+name: polycloud
+description: Self-service private cloud on Kubernetes (API, PolyUser controller, console, PostgreSQL)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

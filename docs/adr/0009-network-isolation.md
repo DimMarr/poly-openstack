@@ -1,0 +1,47 @@
+# 0009. Tenant isolation by a cluster-wide deny policy plus a namespace baseline
+
+- Status: Accepted (amends ARCHITECTURE.md section 10.1)
+- Date: 2026-12-14
+- Requirements: R5, R12
+
+## Context
+
+Users get write access to `CiliumNetworkPolicy` in their namespace (security groups, and kubectl
+parity with the console). The initial design protected one namespaced baseline policy with a
+ValidatingAdmissionPolicy. But Cilium policies are additive: a user can always write a *new*
+allow policy (e.g. egress to `cluster`, `host`, `kube-apiserver`). Cross-tenant traffic still
+needs both sides to allow it, yet the isolation then depends on every tenant's policies.
+
+Separately, a user able to create Services can set `spec.externalIPs` and intercept traffic
+(CVE-2020-8554); nothing in the initial design forbade it.
+
+## Decision
+
+For each tenant the controller writes:
+
+1. A **CiliumClusterwideNetworkPolicy** `polycloud-tenant-<name>` (cluster-scoped, users have no
+   right on it) selecting the endpoints of `user-<name>`, with `ingressDeny` and `egressDeny`
+   towards any endpoint whose namespace carries `polycloud.polytech.fr/owner` and is not
+   `user-<name>`, and `egressDeny` to `host`/`remote-node` (node services). Deny rules win over
+   any allow rule a user may write.
+2. The namespaced **baseline** `polycloud-baseline` (default deny; allow intra-namespace,
+   kube-dns, and egress to `world`), still protected by a ValidatingAdmissionPolicy for comfort.
+
+Security groups remain namespaced CNPs `sg-<name>` matched by pod labels
+(ARCHITECTURE.md section 10.2).
+
+A ValidatingAdmissionPolicy bound to group `polycloud:users` also refuses Services with
+`externalIPs`, `type: LoadBalancer` (also quota 0) or `ExternalName`.
+
+## Consequences
+
+Isolation no longer depends on what tenants write in their namespace. Users still freely open
+their own ports. Tests T4, T6 and T7 must also include "alice writes an allow-all CNP, bob still
+cannot reach her pods, she still cannot reach bob's".
+To verify: Cilium namespace-label selectors (`k8s:io.cilium.k8s.namespace.labels.*`) in deny
+rules, and that external NodePort traffic is seen as `world` with KPR + tunnel mode.
+
+## Alternatives considered
+
+- Namespaced baseline + VAP only (initial spec) — bypassable by additive allow policies.
+- Standard `NetworkPolicy` — no deny rules, no `world` entity.

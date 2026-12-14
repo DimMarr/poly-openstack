@@ -1,0 +1,43 @@
+# Image coordinates: overridden by install.sh with the release tag.
+image:
+  registry: ghcr.io
+  owner: dimmarr
+  tag: ""            # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+
+# Sized for the single-node course cluster: docs/adr/0015-single-node-cluster.md
+api:
+  replicas: 2        # R16: several replicas must show the same thing
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 384Mi }
+operator:
+  replicas: 1        # leader election on, one active instance anyway
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 320Mi }
+console:
+  replicas: 1
+  nodePorts:         # docs/adr/0008-console-exposure-nodeport.md
+    https: 30443
+    http: 30080
+postgres:
+  image: docker.io/library/postgres:17-alpine
+  storage: 1Gi
+
+storage:             # docs/adr/0007-storage-local-path.md
+  vmClass: local-path
+  containerClass: local-path
+
+kube:
+  publicUrl: ""      # API server URL written into user kubeconfigs; install.sh detects it
+
+# Defaults applied to new accounts (overridable per PolyUser)
+defaultQuota:
+  vms: 2
+  pods: 10
+  cpu: "2"
+  memory: 3Gi
+  storage: 15Gi
+  volumes: 5
+  nodePorts: 3

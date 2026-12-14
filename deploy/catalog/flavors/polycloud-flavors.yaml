@@ -1,0 +1,29 @@
+# Sizes fit the single course node (6 vCPU, 7.4 GiB): see docs/adr/0012-vm-images-and-flavors.md
+apiVersion: instancetype.kubevirt.io/v1beta1
+kind: VirtualMachineClusterInstancetype
+metadata:
+  name: polycloud-small
+  labels: &labels
+    app.kubernetes.io/managed-by: polycloud
+    polycloud.polytech.fr/flavor: "true"
+spec:
+  cpu: { guest: 1 }
+  memory: { guest: 512Mi }
+---
+apiVersion: instancetype.kubevirt.io/v1beta1
+kind: VirtualMachineClusterInstancetype
+metadata:
+  name: polycloud-medium
+  labels: *labels
+spec:
+  cpu: { guest: 1 }
+  memory: { guest: 1Gi }
+---
+apiVersion: instancetype.kubevirt.io/v1beta1
+kind: VirtualMachineClusterInstancetype
+metadata:
+  name: polycloud-large
+  labels: *labels
+spec:
+  cpu: { guest: 2 }
+  memory: { guest: 2Gi }
