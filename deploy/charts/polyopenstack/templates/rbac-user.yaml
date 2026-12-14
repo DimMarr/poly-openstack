@@ -1,0 +1,116 @@
+# Rights of a Poly-OpenStack user (docs/ARCHITECTURE.md section 9.2, docs/adr/0004). The
+# controller binds this ClusterRole in the user's namespace only (RoleBinding polyopenstack-user).
+# No right on polyusers, rolebindings, namespaces, nor write on resourcequotas (R4).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: polyopenstack-user
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, persistentvolumeclaims, configmaps, secrets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [events, resourcequotas, limitranges]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, deployments/scale, replicasets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [kubevirt.io]
+    resources: [virtualmachines, virtualmachineinstances]
+    verbs: ["*"]
+  - apiGroups: [subresources.kubevirt.io]
+    resources:
+      - virtualmachines/start
+      - virtualmachines/stop
+      - virtualmachines/restart
+      - virtualmachines/addvolume
+      - virtualmachines/removevolume
+    verbs: [update]
+  - apiGroups: [subresources.kubevirt.io]
+    resources: [virtualmachineinstances/vnc, virtualmachineinstances/console]
+    verbs: [get]
+  - apiGroups: [cdi.kubevirt.io]
+    resources: [datavolumes]
+    verbs: ["*"]
+  # The baseline policy is protected by the ValidatingAdmissionPolicy polyopenstack-protected-cnp.
+  - apiGroups: [cilium.io]
+    resources: [ciliumnetworkpolicies]
+    verbs: ["*"]
+  - apiGroups: [snapshot.storage.k8s.io]
+    resources: [volumesnapshots]
+    verbs: ["*"]
+---
+# Every user may read the flavors (cluster instancetypes and preferences).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: polyopenstack-flavor-reader
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [instancetype.kubevirt.io]
+    resources: [virtualmachineclusterinstancetypes, virtualmachineclusterpreferences]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: polyopenstack-flavor-reader
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: polyopenstack-flavor-reader
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: polyopenstack:users
+---
+# Image catalog: users list the DataSources and may clone them by hand with kubectl.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: polyopenstack-image-reader
+  namespace: {{ .Values.imagesNamespace }}
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [cdi.kubevirt.io]
+    resources: [datasources]
+    verbs: [get, list, watch]
+  - apiGroups: [cdi.kubevirt.io]
+    resources: [datavolumes/source]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: polyopenstack-image-reader
+  namespace: {{ .Values.imagesNamespace }}
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: polyopenstack-image-reader
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: polyopenstack:users
+---
+# Cloning by the VMs' dataVolumeTemplates is authorized as the ServiceAccount "default" of the
+# tenant namespace: the controller binds this Role to it, one RoleBinding per tenant (docs/adr/0018).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: polyopenstack-image-clone
+  namespace: {{ .Values.imagesNamespace }}
+  labels: {{- include "polyopenstack.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [cdi.kubevirt.io]
+    resources: [datavolumes/source]
+    verbs: [create]

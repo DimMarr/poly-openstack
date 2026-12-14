@@ -1,29 +1,49 @@
-# Image coordinates: overridden by install.sh with the release tag.
+# Image coordinates: install.sh installs the chart version matching the release, whose appVersion
+# is the image tag.
 image:
   registry: ghcr.io
   owner: dimmarr
   tag: ""            # defaults to .Chart.AppVersion
   pullPolicy: IfNotPresent
 
+# Namespace of the image catalog (created by install.sh before the chart).
+imagesNamespace: polyopenstack-images
+
 # Sized for the single-node course cluster: docs/adr/0015-single-node-cluster.md
+# No pod anti-affinity anywhere: it would leave replicas Pending on one node.
 api:
   replicas: 2        # R16: several replicas must show the same thing
+  javaOpts: "-XX:MaxRAMPercentage=60"
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 384Mi }
 operator:
-  replicas: 1        # leader election on, one active instance anyway
+  replicas: 1        # leader election on, one active instance anyway (docs/adr/0005)
+  javaOpts: "-XX:MaxRAMPercentage=60"
   resources:
     requests: { cpu: 50m, memory: 192Mi }
     limits: { memory: 320Mi }
+  # Defaults of the polyopenstack-defaults LimitRange in each tenant namespace (spec 8.3, step 3)
+  limitRange:
+    defaultRequestCpu: 100m
+    defaultRequestMemory: 128Mi
+    defaultCpu: 500m
+    defaultMemory: 256Mi
 console:
   replicas: 1
   nodePorts:         # docs/adr/0008-console-exposure-nodeport.md
     https: 30443
-    http: 30080
+    http: 30080      # redirects to https
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { memory: 64Mi }
 postgres:
   image: docker.io/library/postgres:17-alpine
   storage: 1Gi
+  storageClass: local-path
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
 
 storage:             # docs/adr/0007-storage-local-path.md
   vmClass: local-path
