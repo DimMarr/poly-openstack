@@ -672,7 +672,7 @@ Automatisés dans `tests/e2e/` (script bash + kubectl + curl, ou JUnit), exécut
 | Identité `world` pour le trafic NodePort externe | **Vérifié** (#4) (ADR 0009) |
 | Feature gates KubeVirt v1.10.0 | **Vérifié** (#5) : aucune à activer (ADR 0011) |
 | Clonage d'image entre namespaces | **Découvert** (#3) : droits du ServiceAccount `default` du tenant (ADR 0018) |
-| Budget mémoire | **Mesuré** (#6) : ≈ 3,5 GiB pour les tenants, surcoût de 265 Mi par VM (ADR 0011, 0015) ; à remesurer avec Poly-OpenStack installé (T13) |
+| Budget mémoire | **Mesuré** (#6) : ≈ 3,6 GiB pour les tenants, surcoût de 265 Mi par VM (ADR 0011, 0015) ; à remesurer avec Poly-OpenStack installé (T13) |
 | URL publique de l'API Kubernetes pour les kubeconfig | `https://162.38.112.223:6443` (détectée par `install.sh`) |
 | Langue de la console (FR ou EN) | Décision d'équipe |
 
