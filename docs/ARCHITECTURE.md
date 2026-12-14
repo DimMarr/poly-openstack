@@ -259,6 +259,8 @@ Pour chaque `PolyUser` de `role: user` :
    Absent si `suspended: true`.
 5. **CiliumClusterwideNetworkPolicy** `polyopenstack-tenant-<name>` (deny inter-tenants) et
    **CiliumNetworkPolicy** de base (§ 10.1).
+5b. **RoleBinding** `polyopenstack-image-clone-<name>` dans `polyopenstack-images` pour le
+   ServiceAccount `default` de `user-<name>` (clonage des images, ADR 0018).
 6. **Identifiants** : si le Secret `polyopenstack-kubeconfig` est absent ou expire dans moins de
    30 jours → génération d'une clé, CSR, approbation, construction du kubeconfig (§ 9.3).
 7. Mise à jour du `status`.
@@ -314,8 +316,13 @@ L'admin est traité de la même façon : impersonation de `polyopenstack:<admin>
 | `snapshot.storage.k8s.io` | volumesnapshots | tout (bonus) |
 
 Plus, via un Role dans `polyopenstack-images` lié au groupe `polyopenstack:users` :
-`cdi.kubevirt.io/datavolumes/source` (create) et lecture des `datasources`, nécessaires au clonage
-d'une image vers le namespace de l'utilisateur.
+`cdi.kubevirt.io/datavolumes/source` (create) et lecture des `datasources`.
+
+**Clonage par les VM (ADR 0018)** : virt-controller crée les DataVolumes des
+`dataVolumeTemplates` en vérifiant les droits du **ServiceAccount `default` du namespace de la
+VM**, pas ceux de l'utilisateur. Le contrôleur crée donc, pour chaque tenant, un RoleBinding
+`polyopenstack-image-clone-<name>` dans `polyopenstack-images` (Role `polyopenstack-image-clone`,
+`datavolumes/source: create`) vers `ServiceAccount default` de `user-<name>`.
 
 Et en lecture au niveau cluster (ClusterRoleBinding au groupe `polyopenstack:users`) :
 `instancetype.kubevirt.io/virtualmachineclusterinstancetypes`,
@@ -658,13 +665,14 @@ Automatisés dans `tests/e2e/` (script bash + kubectl + curl, ou JUnit), exécut
 
 | Point | Comment vérifier |
 |-------|------------------|
-| Le signer `kube-apiserver-client` est actif sur Talos | **Flags vérifiés** ; reste un aller-retour CSR réel |
-| Plage NodePort joignable depuis le réseau de l'école | Service de test sur 30443 |
-| local-path-provisioner fonctionne sur Talos sans `extraMounts` | PVC de test |
-| Sélecteurs de labels de namespace dans les règles deny Cilium | Test T6 / T4 étendu |
-| Identité `world` pour le trafic NodePort externe | Test T7 |
-| Noms des feature gates KubeVirt v1.10.0 (hotplug, limites automatiques) | Doc de la version épinglée |
-| Budget mémoire (~3,9 GiB libres) avec 2 API + contrôleur + PostgreSQL + VM | Mesure après installation |
+| Le signer `kube-apiserver-client` est actif sur Talos | **Vérifié** (#1) : certificat 90 jours émis et authentifié (ADR 0006) |
+| Plage NodePort joignable depuis le réseau de l'école | **Vérifié** (#2) depuis le poste de dev (10.112.0.150) ; à refaire depuis une salle de l'école (ADR 0008) |
+| local-path-provisioner fonctionne sur Talos sans `extraMounts` | **Vérifié** (#3), données sous `/var/local-path-provisioner` (ADR 0007) |
+| Sélecteurs de labels de namespace dans les règles deny Cilium | **Vérifié** (#4), y compris contre des allow-all des deux tenants (ADR 0009) |
+| Identité `world` pour le trafic NodePort externe | **Vérifié** (#4) (ADR 0009) |
+| Feature gates KubeVirt v1.10.0 | **Vérifié** (#5) : aucune à activer (ADR 0011) |
+| Clonage d'image entre namespaces | **Découvert** (#3) : droits du ServiceAccount `default` du tenant (ADR 0018) |
+| Budget mémoire | **Mesuré** (#6) : ≈ 3,5 GiB pour les tenants, surcoût de 265 Mi par VM (ADR 0011, 0015) ; à remesurer avec Poly-OpenStack installé (T13) |
 | URL publique de l'API Kubernetes pour les kubeconfig | `https://162.38.112.223:6443` (détectée par `install.sh`) |
 | Langue de la console (FR ou EN) | Décision d'équipe |
 
@@ -691,3 +699,4 @@ Automatisés dans `tests/e2e/` (script bash + kubectl + curl, ou JUnit), exécut
 | 2026-12-14 | Chart publié en OCI, aucun prérequis Talos ([0014](adr/0014-one-line-installation.md)). |
 | 2026-12-14 | Un seul nœud, contrainte définitive : migration implémentée, refusée avec un message clair ([0015](adr/0015-single-node-cluster.md)). |
 | 2026-12-14 | Projet renommé Poly-OpenStack, identifiant technique `polyopenstack` ([0017](adr/0017-project-name-poly-openstack.md)). |
+| 2026-12-14 | Clonage des images autorisé pour le ServiceAccount `default` de chaque tenant ([0018](adr/0018-image-clone-authorization.md)). |

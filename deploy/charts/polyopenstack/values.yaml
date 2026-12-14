@@ -32,12 +32,13 @@ storage:             # docs/adr/0007-storage-local-path.md
 kube:
   publicUrl: ""      # API server URL written into user kubeconfigs; install.sh detects it
 
-# Defaults applied to new accounts (overridable per PolyUser)
+# Defaults applied to new accounts (overridable per PolyUser). About 3.5 GiB of memory is left
+# for all tenants on the course node: docs/adr/0015-single-node-cluster.md
 defaultQuota:
   vms: 2
   pods: 10
   cpu: "2"
-  memory: 3Gi
-  storage: 15Gi
+  memory: 2Gi
+  storage: 10Gi
   volumes: 5
   nodePorts: 3

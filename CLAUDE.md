@@ -38,8 +38,12 @@ Le sujet officiel : `docs/2026-do4-kubevirt-projet-polycloud.pdf`.
   la migration à chaud est codée mais refusée proprement (ADR 0015). Nœud `dungbomb-1` (162.38.112.223), Talos v1.14.7, Kubernetes v1.36.1 : 6 vCPU,
   7,4 GiB (≈ 3,9 GiB libres), disque 34 Go (≈ 25 GiB libres). Dimensionner en conséquence
   (requests/limits serrés, pas d'anti-affinité qui laisserait des réplicas `Pending`).
-- Déjà présents : Cilium (KPR, tunnel VXLAN), KubeVirt v1.10.0 (installé à la main, une VM
-  `testvm` dans `default`). Absents : StorageClass, CDI, metrics-server, IngressClass.
+- Installés : Cilium (KPR, tunnel VXLAN), KubeVirt v1.10.0 (adopté par `install.sh`),
+  local-path-provisioner (StorageClass par défaut `local-path`, données sous `/var`), CDI v1.67.0.
+  Absents : metrics-server, IngressClass. Résultats des vérifications M0 : `tests/spikes/` et ADR.
+- Pièges connus : le clonage d'image est autorisé sur le ServiceAccount `default` du namespace de
+  la VM (ADR 0018) ; un NodePort ne répond que quelques secondes après le `Ready` (réessayer) ;
+  une VM coûte ≈ 265 Mi de plus que sa mémoire invitée (ADR 0011).
 - Identifiants dans `config/` (kubeconfig admin, talosconfig) : **ignorés par git, ne jamais les
   committer ni les copier ailleurs**. Utiliser `KUBECONFIG=config/kubeconfig`,
   `TALOSCONFIG=config/talosconfig`.
@@ -82,5 +86,7 @@ cd console && npm run dev             # console (proxy /api et /ws vers :8080)
 helm lint deploy/charts/polyopenstack     # chart
 sh -n install.sh                      # syntaxe du script d'installation
 POLYOPENSTACK_SRC=$PWD POLYOPENSTACK_CHART=deploy/charts/polyopenstack ./install.sh   # installe depuis le dépôt (modifie le cluster)
+./install.sh install_cdi …            # une seule étape (développement)
+tests/spikes/m0-*.sh                  # vérifications M0 (modifient le cluster)
 tests/e2e/run.sh [T1 …]               # tests d'acceptation
 ```

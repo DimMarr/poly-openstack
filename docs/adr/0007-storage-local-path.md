@@ -49,8 +49,9 @@ The StorageClass names used by Poly-OpenStack are chart values (`storage.vmClass
   reach with this class).
 - No thin cloning: every VM copies its image (host-assisted CDI clone). With ~25 GiB free, the
   catalog uses small images and flavors cap disk size ([0012](0012-vm-images-and-flavors.md)).
-- To verify on the cluster: provisioning works on Talos without `kubelet.extraMounts`
-  (if not, fall back to a path under `/var/lib/kubelet` or to KubeVirt's hostpath-provisioner).
+- Golden images in the catalog namespace have no consumer: their DataVolumes carry
+  `cdi.kubevirt.io/storage.bind.immediate.requested: "true"`, otherwise they wait forever for a
+  first consumer.
 
 ## Alternatives considered
 
@@ -58,3 +59,12 @@ The StorageClass names used by Poly-OpenStack are chart values (`storage.vmClass
   change; heavy; replication useless on one node.
 - Rook-Ceph — needs a dedicated disk; far too heavy.
 - In-cluster NFS provisioner (RWX, migratable) — useful only with several nodes.
+
+## Verification (2026-12-14, issue #3)
+
+- The upstream manifest stores data under `/opt/local-path-provisioner`; `install.sh` rewrites it
+  to `/var/local-path-provisioner`. Both work on Talos **without** `kubelet.extraMounts`.
+- `tests/spikes/m0-local-path.sh`: data written in a PVC survives the pod's recreation.
+- `tests/spikes/m0-vm-local-path.sh`: a CDI import (27 s for CirrOS) and a cross-namespace clone
+  + VM boot (67 s) work on `local-path` in Filesystem mode; the VMI reports
+  `LiveMigratable: False`, as expected with RWO disks.
