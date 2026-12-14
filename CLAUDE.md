@@ -85,8 +85,10 @@ Le sujet officiel : `docs/2026-do4-kubevirt-projet-polycloud.pdf`.
 cd console && npm run dev             # console (proxy /api et /ws vers :8080)
 helm lint deploy/charts/polyopenstack     # chart
 sh -n install.sh                      # syntaxe du script d'installation
+deploy/addons/check-versions.sh       # versions épinglées d'install.sh = deploy/addons/versions.env
 POLYOPENSTACK_SRC=$PWD POLYOPENSTACK_CHART=deploy/charts/polyopenstack ./install.sh   # installe depuis le dépôt (modifie le cluster)
 ./install.sh install_cdi …            # une seule étape (développement)
 tests/spikes/m0-*.sh                  # vérifications M0 (modifient le cluster)
 tests/e2e/run.sh [T1 …]               # tests d'acceptation
+tests/e2e/rbac-admission.sh           # RBAC § 9.2 et ValidatingAdmissionPolicies (modifie le cluster)
 ```

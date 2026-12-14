@@ -3,7 +3,7 @@ apiVersion: instancetype.kubevirt.io/v1beta1
 kind: VirtualMachineClusterInstancetype
 metadata:
   name: polyopenstack-small
-  labels: &labels
+  labels:
     app.kubernetes.io/managed-by: polyopenstack
     polyopenstack.polytech.fr/flavor: "true"
 spec:
@@ -14,7 +14,9 @@ apiVersion: instancetype.kubevirt.io/v1beta1
 kind: VirtualMachineClusterInstancetype
 metadata:
   name: polyopenstack-medium
-  labels: *labels
+  labels:
+    app.kubernetes.io/managed-by: polyopenstack
+    polyopenstack.polytech.fr/flavor: "true"
 spec:
   cpu: { guest: 1 }
   memory: { guest: 1Gi }
@@ -23,7 +25,9 @@ apiVersion: instancetype.kubevirt.io/v1beta1
 kind: VirtualMachineClusterInstancetype
 metadata:
   name: polyopenstack-large
-  labels: *labels
+  labels:
+    app.kubernetes.io/managed-by: polyopenstack
+    polyopenstack.polytech.fr/flavor: "true"
 spec:
   cpu: { guest: 2 }
   memory: { guest: 2Gi }

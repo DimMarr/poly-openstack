@@ -34,3 +34,9 @@ progress (bonus) is read from `DataVolume.status.progress`.
 - `containerDisk` root disks — no persistence (but live-migratable without shared storage; see
   [0015](0015-single-node-cluster.md)).
 - Listing all common instancetypes — too many, several do not fit the node.
+
+## Implementation note (2026-12-14, issue #17)
+
+Pinned images: Debian 12 genericcloud build 20261130-2678 has a **3 GiB** virtual size (not
+~2 GiB), Alpine 3.23.4 nocloud BIOS 200 MiB; details in `deploy/catalog/README.md`. The decision
+is unchanged.

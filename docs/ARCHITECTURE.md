@@ -164,6 +164,7 @@ poly-openstack/
 ├── .github/workflows/           # CI : build, tests, images et chart OCI sur GHCR
 └── docs/
     ├── ARCHITECTURE.md          # ce document
+    ├── RELEASE.md               # procédure de publication d'une version
     └── adr/                     # Architecture Decision Records
 ```
 
@@ -186,7 +187,8 @@ Tag = version semver + `latest`.
 | Namespace utilisateur | `user-<name>` |
 | Utilisateur Kubernetes (CN du certificat, impersonation) | `polyopenstack:<name>` |
 | Groupes Kubernetes | `polyopenstack:users`, `polyopenstack:admins` |
-| ClusterRoles | `polyopenstack-user`, `polyopenstack-admin`, `polyopenstack-api`, `polyopenstack-operator` |
+| ClusterRoles | `polyopenstack-user`, `polyopenstack-admin`, `polyopenstack-api`, `polyopenstack-operator`, `polyopenstack-flavor-reader` |
+| Roles dans `polyopenstack-images` | `polyopenstack-image-reader` (groupe `polyopenstack:users`), `polyopenstack-image-clone` (ADR 0018) |
 | Secret kubeconfig | `polyopenstack-kubeconfig` dans `user-<name>` |
 
 `<name>` : `^[a-z][a-z0-9-]{1,30}$` (doit former un nom de namespace valide).
@@ -315,8 +317,8 @@ L'admin est traité de la même façon : impersonation de `polyopenstack:<admin>
 | `cilium.io` | ciliumnetworkpolicies | tout **sauf** la politique de base (protégée, voir § 10.1) |
 | `snapshot.storage.k8s.io` | volumesnapshots | tout (bonus) |
 
-Plus, via un Role dans `polyopenstack-images` lié au groupe `polyopenstack:users` :
-`cdi.kubevirt.io/datavolumes/source` (create) et lecture des `datasources`.
+Plus, via le Role `polyopenstack-image-reader` dans `polyopenstack-images` lié au groupe
+`polyopenstack:users` : `cdi.kubevirt.io/datavolumes/source` (create) et lecture des `datasources`.
 
 **Clonage par les VM (ADR 0018)** : virt-controller crée les DataVolumes des
 `dataVolumeTemplates` en vérifiant les droits du **ServiceAccount `default` du namespace de la
@@ -349,9 +351,13 @@ gestion des instancetypes et du catalogue d'images.
 > pas restreindre l'impersonation par préfixe ; c'est le seul contrôle applicatif autorisé.
 
 `polyopenstack-operator` (ServiceAccount du contrôleur) : gestion des namespaces, quotas, limitranges,
-rolebindings, clusterrolebindings (limités aux noms `polyopenstack-admin-*`), CNP, secrets ;
-`certificatesigningrequests` (create, get, delete) et `/approval` (update) ; `approve` sur
-`signers` `kubernetes.io/kube-apiserver-client`.
+rolebindings, clusterrolebindings, CNP et CCNP, secrets ; `certificatesigningrequests` (create,
+get, delete) et `/approval` (update) ; `approve` sur `signers` `kubernetes.io/kube-apiserver-client` ;
+Lease de leader election dans `polyopenstack-system`. RBAC ne restreint pas `create` par nom : la
+limite porte sur ce que le contrôleur peut **lier**, le verbe `bind` restreint par `resourceNames`
+aux rôles `polyopenstack-user`, `polyopenstack-admin` et `polyopenstack-image-clone`. Le contrôleur
+ne détient pas lui-même ces droits et ne peut donc pas lier d'autre rôle (garde anti-escalade de
+Kubernetes).
 
 > **Règle de sécurité dans le code du contrôleur** : n'approuver que les CSR qu'il a lui-même
 > créées, dont le sujet est exactement `CN=polyopenstack:<name>` et `O=polyopenstack:users` (ou
@@ -594,9 +600,11 @@ catalogue depuis les URL brutes épinglées sur le tag de version (ADR 0014).
 2. **local-path-provisioner** (version épinglée), StorageClass `local-path` par défaut.
 3. **KubeVirt** : manifest opérateur épinglé + CR `KubeVirt` (adopte le CR existant). `kubectl wait`
    sur `Available`. Si aucun nœud n'expose `devices.kubevirt.io/kvm` : `useEmulation: true`.
-4. **CDI** : manifest épinglé + CR `CDI`. `kubectl wait`.
+4. **CDI** : manifest épinglé + CR `CDI` (adopte le CR existant ; pods d'import et de clonage
+   petits, `HonorWaitForFirstConsumer`). `kubectl wait`.
 5. **Catalogue** : `polyopenstack-images` + `DataVolume`/`DataSource` pour 2 images légères
-   (Debian 12 genericcloud, Alpine cloud-init) + instancetypes `polyopenstack-small|medium|large`.
+   (Debian 12 genericcloud, Alpine cloud-init ; URL et sommes de contrôle épinglées) +
+   instancetypes `polyopenstack-small|medium|large`. Attend la fin des imports.
 6. **Secrets générés s'ils n'existent pas** : `polyopenstack-bootstrap` (mot de passe admin),
    `polyopenstack-jwt`, `polyopenstack-postgres`, `polyopenstack-tls`.
 7. **Poly-OpenStack** : `helm upgrade --install polyopenstack oci://…` (CRD, RBAC,

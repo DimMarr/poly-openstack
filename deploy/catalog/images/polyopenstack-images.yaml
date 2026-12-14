@@ -1,0 +1,78 @@
+# OS images offered to users (docs/adr/0012-vm-images-and-flavors.md). One golden DataVolume (HTTP
+# import, pinned URL and checksum) + one DataSource per image, in polyopenstack-images. VMs clone
+# the DataSource through dataVolumeTemplates (cloning rights: docs/adr/0018).
+# Bumping an image: new URL + checksum + name suffix; DataVolume specs are immutable.
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: DataVolume
+metadata:
+  name: debian-12
+  namespace: polyopenstack-images
+  labels:
+    app.kubernetes.io/managed-by: polyopenstack
+  annotations:
+    # local-path is WaitForFirstConsumer and a golden image has no consumer: bind immediately
+    # (docs/adr/0007-storage-local-path.md).
+    cdi.kubevirt.io/storage.bind.immediate.requested: "true"
+spec:
+  source:
+    http:
+      url: https://cloud.debian.org/images/cloud/bookworm/20261130-2678/debian-12-genericcloud-amd64-20261130-2678.qcow2
+      checksum: sha512:2fc43c1c977c4e1d81aef0789b410e3d2b663aec32bc6b9340e102669b822311608aa93aa5fb9d98b585902134fb850a09e5aeaadfaf43be271d462b938c9397
+  storage:
+    resources:
+      requests:
+        storage: 3Gi       # virtual size of the qcow2 image
+---
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: DataSource
+metadata:
+  name: debian-12
+  namespace: polyopenstack-images
+  labels:
+    app.kubernetes.io/managed-by: polyopenstack
+    polyopenstack.polytech.fr/image: "true"
+  annotations:
+    polyopenstack.polytech.fr/display-name: Debian 12 (bookworm)
+    polyopenstack.polytech.fr/default-user: debian
+spec:
+  source:
+    pvc:
+      namespace: polyopenstack-images
+      name: debian-12
+---
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: DataVolume
+metadata:
+  name: alpine-3-23
+  namespace: polyopenstack-images
+  labels:
+    app.kubernetes.io/managed-by: polyopenstack
+  annotations:
+    cdi.kubevirt.io/storage.bind.immediate.requested: "true"
+spec:
+  source:
+    http:
+      # BIOS variant: KubeVirt boots with SeaBIOS by default.
+      url: https://dl-cdn.alpinelinux.org/alpine/v3.23/releases/cloud/nocloud_alpine-3.23.4-x86_64-bios-cloudinit-r0.qcow2
+      checksum: sha512:05bd2071f54cb47307fd1f9ff99333b3426dafa7fea95253b1100119b4da537e5f415c369a7c74b8c4d11cc22db178e26f39ecb27b7757edbe25d19a9944f061
+  storage:
+    resources:
+      requests:
+        storage: 512Mi     # virtual size 200 MiB
+---
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: DataSource
+metadata:
+  name: alpine-3-23
+  namespace: polyopenstack-images
+  labels:
+    app.kubernetes.io/managed-by: polyopenstack
+    polyopenstack.polytech.fr/image: "true"
+  annotations:
+    polyopenstack.polytech.fr/display-name: Alpine Linux 3.23
+    polyopenstack.polytech.fr/default-user: alpine
+spec:
+  source:
+    pvc:
+      namespace: polyopenstack-images
+      name: alpine-3-23
