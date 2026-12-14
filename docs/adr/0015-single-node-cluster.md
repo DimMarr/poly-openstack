@@ -38,11 +38,11 @@ Kubelet stats summary after installing local-path-provisioner, KubeVirt and CDI:
 | kubevirt | 984 MiB |
 | cdi | 140 MiB |
 | local-path-storage | 11 MiB |
-| **Node available** | **≈ 4.0 GiB** (+0.2 GiB once `testvm` is removed); disk 23.6 GiB free |
+| **Node available** | **≈ 4.3 GiB** after removing the hand-made `testvm` (#7); disk 23.8 GiB free |
 
 Remaining Poly-OpenStack components are estimated at about 0.7 GiB (API ×2 and controller as JVMs
 of ~200 MiB each, PostgreSQL ~60 MiB, Nginx ~10 MiB), to be re-measured at the first full
-installation (test T13). That leaves about **3.5 GiB for all tenants' workloads**: with
+installation (test T13). That leaves about **3.6 GiB for all tenants' workloads**: with
 265 MiB of launcher overhead ([0011](0011-quotas-and-clear-errors.md)), about four
 `polyopenstack-small` VMs in total. Default quotas are sized accordingly
 (`deploy/charts/polyopenstack/values.yaml`), and the admin view must show the sum of
