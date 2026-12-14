@@ -37,7 +37,8 @@ apply_repo_file() {
 
 ensure_namespace() { # name [label=value...]
   ns="$1"; shift
-  kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl create namespace "$ns" --dry-run=client -o yaml \
+    | kubectl apply --server-side --field-manager=polyopenstack-install -f - >/dev/null
   [ $# -gt 0 ] && kubectl label namespace "$ns" --overwrite "$@" >/dev/null
   return 0
 }
@@ -49,7 +50,7 @@ random_password() { openssl rand -base64 24 | tr -d '/+=' | cut -c1-24; }
 # --- 0. Checks --------------------------------------------------------------------------------
 check_prerequisites() {
   log "Checking prerequisites"
-  need kubectl; need helm; need openssl
+  need kubectl; need helm; need openssl; need curl
   kubectl auth can-i '*' '*' --all-namespaces >/dev/null 2>&1 \
     || fail "The current kubeconfig is not cluster-admin."
   kubectl -n kube-system get daemonset cilium >/dev/null 2>&1 \
@@ -63,8 +64,10 @@ check_prerequisites() {
 install_storage() {
   log "local-path-provisioner ${LOCAL_PATH_PROVISIONER_VERSION}"
   ensure_namespace local-path-storage pod-security.kubernetes.io/enforce=privileged
-  kubectl apply --server-side --field-manager=polyopenstack-install -f \
-    "https://raw.githubusercontent.com/rancher/local-path-provisioner/${LOCAL_PATH_PROVISIONER_VERSION}/deploy/local-path-storage.yaml"
+  # Data under /var, the writable and persistent partition on Talos (docs/adr/0007).
+  curl -sfL "https://raw.githubusercontent.com/rancher/local-path-provisioner/${LOCAL_PATH_PROVISIONER_VERSION}/deploy/local-path-storage.yaml" \
+    | sed 's#/opt/local-path-provisioner#/var/local-path-provisioner#' \
+    | kubectl apply --server-side --field-manager=polyopenstack-install -f -
   kubectl annotate storageclass local-path --overwrite \
     storageclass.kubernetes.io/is-default-class=true >/dev/null
   kubectl -n local-path-storage rollout status deployment/local-path-provisioner --timeout=180s
@@ -77,7 +80,8 @@ install_kubevirt() {
   kubectl apply --server-side --force-conflicts --field-manager=polyopenstack-install -f \
     "https://github.com/kubevirt/kubevirt/releases/download/${KUBEVIRT_VERSION}/kubevirt-operator.yaml"
   # Adopts an existing CR named "kubevirt" instead of creating a second one.
-  # TODO: feature gates (hotplug volumes, automatic resource limits): check names for the pinned version.
+  # No feature gate needed in v1.10.0: DeclarativeHotplugVolumes and Snapshot are Beta (on by
+  # default), AutoResourceLimitsGate is GA; HotplugVolumes is deprecated (docs/adr/0011).
   kubectl apply --server-side --force-conflicts --field-manager=polyopenstack-install -f - <<'EOF'
 apiVersion: kubevirt.io/v1
 kind: KubeVirt
@@ -94,8 +98,15 @@ EOF
   kubectl -n kubevirt wait kubevirt/kubevirt --for=condition=Available --timeout=600s
 
   # Without /dev/kvm on any node, fall back to software emulation (slow but functional).
-  kvm="$(kubectl get nodes -o jsonpath='{.items[*].status.allocatable.devices\.kubevirt\.io/kvm}')"
-  if [ -z "$kvm" ]; then
+  # virt-handler registers the device plugin shortly after KubeVirt becomes Available: wait for it.
+  kubectl -n kubevirt rollout status daemonset/virt-handler --timeout=300s
+  kvm=""
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    kvm="$(kubectl get nodes -o jsonpath='{.items[*].status.allocatable.devices\.kubevirt\.io/kvm}')"
+    [ -n "$kvm" ] && [ "$kvm" != 0 ] && break
+    sleep 5
+  done
+  if [ -z "$kvm" ] || [ "$kvm" = 0 ]; then
     log "No node exposes /dev/kvm: enabling KubeVirt software emulation"
     kubectl -n kubevirt patch kubevirt kubevirt --type=merge \
       -p '{"spec":{"configuration":{"developerConfiguration":{"useEmulation":true}}}}'
@@ -173,11 +184,17 @@ summary() {
     "$NS" "'{.data.password}'"
 }
 
-check_prerequisites
-install_storage
-install_kubevirt
-install_cdi
-install_catalog
-create_secrets
-install_polyopenstack
-summary
+# Without arguments (the curl | sh case) every step runs. Development: ./install.sh install_cdi …
+if [ $# -gt 0 ]; then
+  check_prerequisites
+  for step in "$@"; do "$step"; done
+else
+  check_prerequisites
+  install_storage
+  install_kubevirt
+  install_cdi
+  install_catalog
+  create_secrets
+  install_polyopenstack
+  summary
+fi

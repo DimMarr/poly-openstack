@@ -35,3 +35,10 @@ The controller approves **only** CSRs it created (label + name it chose) whose s
 
 - OIDC (Dex/Keycloak) — revocable, but one more component and memory we do not have; bonus only.
 - ServiceAccount tokens per user — identity would be `system:serviceaccount:...`, not the user.
+
+## Verification (2026-12-14, issue #1)
+
+`tests/spikes/m0-csr.sh`: a CSR for `CN=polyopenstack:spike-csr-user, O=polyopenstack:users` with
+`expirationSeconds: 7776000` was approved and signed by `O=kubernetes`; the certificate is valid
+exactly 90 days (the requested lifetime is honoured), `kubectl auth whoami` reports the user and
+group `polyopenstack:users`, and the identity has no right without a binding.

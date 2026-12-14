@@ -21,6 +21,8 @@ KubeVirt v1.10.0 already deploys 65 common `VirtualMachineClusterInstancetype`s
   manages them from the console. Sizes fit the node: small 1 vCPU/512 MiB, medium 1 vCPU/1 GiB,
   large 2 vCPU/2 GiB; root disk 5 GiB.
 - Network: pod network, `masquerade`; SSH key via `cloudInitNoCloud`.
+- Golden DataVolumes are bound immediately (see [0007](0007-storage-local-path.md)); cloning
+  rights are granted as described in [0018](0018-image-clone-authorization.md).
 
 ## Consequences
 

@@ -38,10 +38,28 @@ A ValidatingAdmissionPolicy bound to group `polyopenstack:users` also refuses Se
 Isolation no longer depends on what tenants write in their namespace. Users still freely open
 their own ports. Tests T4, T6 and T7 must also include "alice writes an allow-all CNP, bob still
 cannot reach her pods, she still cannot reach bob's".
-To verify: Cilium namespace-label selectors (`k8s:io.cilium.k8s.namespace.labels.*`) in deny
-rules, and that external NodePort traffic is seen as `world` with KPR + tunnel mode.
+Verified on the cluster, see below.
 
 ## Alternatives considered
 
 - Namespaced baseline + VAP only (initial spec) — bypassable by additive allow policies.
 - Standard `NetworkPolicy` — no deny rules, no `world` entity.
+
+## Verification (2026-12-14, issue #4)
+
+`tests/spikes/m0-cilium.sh`, two tenants with the policies above:
+
+| Check | Result |
+|-------|--------|
+| alice → alice / alice → bob / bob → alice | allowed / blocked / blocked |
+| Same, after **both** tenants write allow-all CNPs (`fromEntities/toEntities: [all]`) | allowed / blocked / blocked |
+| alice → node (Talos apid tcp/50000), with allow-all | blocked (`egressDeny` host) |
+| alice → Internet | allowed |
+| Outside → alice's NodePort, no security group | blocked |
+| Outside → alice's NodePort, port opened to `world` | allowed: external NodePort traffic is `world` |
+| bob → alice's NodePort through the node IP | blocked (socket LB translates to alice's pod, deny applies) |
+| alice → her own NodePort through the node IP | allowed |
+
+The selector `k8s:io.cilium.k8s.namespace.labels.polyopenstack.polytech.fr/owner` with
+`Exists`, combined with `k8s:io.kubernetes.pod.namespace NotIn [<own namespace>]`, works in deny
+rules.

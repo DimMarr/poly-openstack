@@ -26,8 +26,8 @@ Also, the `virt-launcher` pod requests more than the guest memory (virtualizatio
 - **Asynchronous failures** are surfaced: VM and workload DTOs carry a `problem` field built from
   conditions/events (`FailedCreate … exceeded quota`), displayed by the console.
 - Quota keys: `requests.*` only for CPU and memory, plus `limits.memory`; KubeVirt's automatic
-  resource limits are enabled (feature gate name to check for v1.10.0) so launcher pods get
-  limits matching their requests. The `LimitRange` only sets defaults for plain containers.
+  resource limits (`AutoResourceLimitsGate`, GA in v1.10.0, always on) give launcher pods limits
+  when the namespace quota has limits. The `LimitRange` only sets defaults for plain containers.
 - CDI pod resource requirements are set small in the `CDI` CR and documented as counted in the
   user's quota.
 
@@ -40,3 +40,14 @@ enforcer. Test T5 covers both paths (VM count: synchronous; memory: pre-flight).
 
 - Relying on Kubernetes errors only — VMs would appear "created" then stay stuck, with no clear
   message (fails R3).
+
+## Verification (2026-12-14, issues #3, #5)
+
+- KubeVirt v1.10.0 source (`pkg/virt-config/featuregate`): `AutoResourceLimitsGate` is GA;
+  `HotplugVolumes` is deprecated since v1.9 and replaced by `DeclarativeHotplugVolumes` (Beta,
+  enabled by default), which also serves the `addvolume`/`removevolume` subresources; `Snapshot`
+  is Beta (enabled). **The KubeVirt CR needs no feature gate.**
+- Launcher overhead measured: a VM with 256 Mi of guest memory gets a `virt-launcher` pod
+  requesting **521 Mi** memory and 100m CPU, i.e. about **265 Mi of overhead** per VM. The
+  pre-flight check uses `guest memory + 265 Mi` until a finer formula is needed.
+- CDI v1.67.0 imports and clones correctly with KubeVirt v1.10.0.
