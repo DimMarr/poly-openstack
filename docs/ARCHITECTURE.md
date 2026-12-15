@@ -191,7 +191,8 @@ Tag = version semver + `latest`.
 | Roles dans `polyopenstack-images` | `polyopenstack-image-reader` (groupe `polyopenstack:users`), `polyopenstack-image-clone` (ADR 0018) |
 | Secret kubeconfig | `polyopenstack-kubeconfig` dans `user-<name>` |
 
-`<name>` : `^[a-z][a-z0-9-]{1,30}$` (doit former un nom de namespace valide).
+`<name>` : `^[a-z][a-z0-9-]{0,29}[a-z0-9]$`, 2 à 31 caractères (`user-<name>` doit être un nom de
+namespace valide, donc ne pas finir par `-`). Vérifié à l'admission par une règle CEL de la CRD.
 
 ### 7.2 Labels
 
@@ -224,17 +225,18 @@ spec:
   displayName: Alice Martin
   role: user                 # user | admin
   suspended: false           # true : RoleBinding retiré, connexion refusée
-  quota:                     # ignoré si role=admin
+  quota:                     # ignoré si role=admin ; champ absent = valeur defaultQuota du chart
     vms: 3                   # count/virtualmachines.kubevirt.io
     pods: 10                 # pods (inclut les virt-launcher)
-    cpu: "8"                 # requests.cpu et limits.cpu
+    cpu: "8"                 # requests.cpu (pas de limits.cpu, ADR 0011)
     memory: 16Gi             # requests.memory et limits.memory
     storage: 100Gi           # requests.storage
     volumes: 10              # persistentvolumeclaims
     nodePorts: 5             # services.nodeports
 status:
   phase: Ready               # Pending | Ready | Error
-  namespace: user-alice
+  message: ""                # cause lisible d'une phase Error
+  namespace: user-alice      # absent pour un admin
   kubeconfigSecret: polyopenstack-kubeconfig
   certificateNotAfter: "2027-12-14T00:00:00Z"
   observedGeneration: 3
@@ -242,7 +244,8 @@ status:
 ```
 
 - `status` est un subresource ; seul le contrôleur l'écrit.
-- Validation OpenAPI dans la CRD (formats de quantités, regex du nom, `role` enum).
+- Validation dans la CRD : règle CEL sur `metadata.name`, formats de quantités, compteurs ≥ 0,
+  `role` enum (défaut `user`). Colonnes `kubectl get polyusers` : rôle, suspendu, phase, namespace.
 - Les classes Java vivent dans `model/` ; le YAML de la CRD est généré par l'extension et copié
   dans le chart (`deploy/charts/polyopenstack/crds/`).
 
@@ -258,17 +261,31 @@ Pour chaque `PolyUser` de `role: user` :
 3. **LimitRange** `polyopenstack-defaults` : requests/limits par défaut pour les conteneurs (sinon un pod
    sans requests est refusé par le quota). Valeurs dans la config du contrôleur.
 4. **RoleBinding** `polyopenstack-user` → ClusterRole `polyopenstack-user`, sujet `User polyopenstack:<name>`.
-   Absent si `suspended: true`.
+   Absent si `suspended: true`. Dans la même étape, **RoleBinding** `polyopenstack-image-clone-<name>`
+   dans `polyopenstack-images` pour le ServiceAccount `default` de `user-<name>` (clonage des
+   images, ADR 0018).
 5. **CiliumClusterwideNetworkPolicy** `polyopenstack-tenant-<name>` (deny inter-tenants) et
    **CiliumNetworkPolicy** de base (§ 10.1).
-5b. **RoleBinding** `polyopenstack-image-clone-<name>` dans `polyopenstack-images` pour le
-   ServiceAccount `default` de `user-<name>` (clonage des images, ADR 0018).
-6. **Identifiants** : si le Secret `polyopenstack-kubeconfig` est absent ou expire dans moins de
-   30 jours → génération d'une clé, CSR, approbation, construction du kubeconfig (§ 9.3).
-7. Mise à jour du `status`.
+6. **Identifiants** : si le Secret `polyopenstack-kubeconfig` (clé `kubeconfig`) est absent, expire
+   dans moins de 30 jours, ou a été émis pour un autre groupe ou une autre URL d'API (annotations
+   du Secret) → génération d'une clé, CSR, approbation, construction du kubeconfig (§ 9.3).
+7. Mise à jour du `status` : une condition par étape (`NamespaceReady`, `QuotaReady`, `RbacReady`,
+   `NetworkReady`, `CredentialsReady`). Une étape en échec passe sa condition à `False`, les
+   suivantes à `Unknown`, la phase à `Error` avec `status.message`, et la réconciliation est
+   relancée 30 s plus tard.
 
-Pour `role: admin` : ClusterRoleBinding `polyopenstack-admin-<name>` → `polyopenstack-admin`, kubeconfig
-stocké dans `polyopenstack-system` (Secret `polyopenstack-kubeconfig-<name>`). Pas de namespace ni de quota.
+Chaque objet est écrit par **server-side apply** de l'objet complet (gestionnaire de champs
+`polyopenstack-operator`) : relancer ne duplique rien et réécrit ce qui a été modifié à la main.
+Chaque compte est réconcilié à nouveau toutes les 10 minutes (réparation des dérives), sans
+informer sur les objets fils (mémoire).
+
+Pour `role: admin` : ClusterRoleBinding `polyopenstack-admin-<name>` → `polyopenstack-admin` (absent
+si `suspended: true`), kubeconfig stocké dans `polyopenstack-system` (Secret
+`polyopenstack-kubeconfig-<name>`). Pas de namespace ni de quota.
+
+**Changement de rôle** : `user` → `admin` retire le RoleBinding `polyopenstack-user` et le kubeconfig
+du namespace, qui reste (avec son contenu, supprimé avec le compte) ; `admin` → `user` retire le
+ClusterRoleBinding et le kubeconfig admin. Le kubeconfig est réémis avec le nouveau groupe.
 
 **Suppression** : tous les objets namespacés portent une `ownerReference` vers le `PolyUser` ; le
 Namespace aussi, ce qui supprime son contenu en cascade. Un finalizer
@@ -353,7 +370,8 @@ gestion des instancetypes et du catalogue d'images.
 `polyopenstack-operator` (ServiceAccount du contrôleur) : gestion des namespaces, quotas, limitranges,
 rolebindings, clusterrolebindings, CNP et CCNP, secrets ; `certificatesigningrequests` (create,
 get, delete) et `/approval` (update) ; `approve` sur `signers` `kubernetes.io/kube-apiserver-client` ;
-Lease de leader election dans `polyopenstack-system`. RBAC ne restreint pas `create` par nom : la
+Lease de leader election et lecture de la ConfigMap `kube-root-ca.crt` (CA écrite dans les
+kubeconfig) dans `polyopenstack-system`. RBAC ne restreint pas `create` par nom : la
 limite porte sur ce que le contrôleur peut **lier**, le verbe `bind` restreint par `resourceNames`
 aux rôles `polyopenstack-user`, `polyopenstack-admin` et `polyopenstack-image-clone`. Le contrôleur
 ne détient pas lui-même ces droits et ne peut donc pas lier d'autre rôle (garde anti-escalade de
@@ -415,7 +433,8 @@ par l'utilisateur : l'isolation ne dépend plus de ce qu'il crée dans son names
 `polyopenstack.polytech.fr/protected=true`. Elle sélectionne tous les endpoints du namespace et
 n'autorise que :
 
-- **ingress** : depuis le même namespace uniquement ;
+- **ingress** : depuis le même namespace, et depuis les namespaces `polyopenstack-images` et `cdi`
+  (pods CDI : clonage des images vers le tenant, suivi de l'avancement ; ADR 0019) ;
 - **egress** : vers le même namespace, vers `kube-dns` (UDP/TCP 53), et vers `world`
   (accès Internet sortant pour les mises à jour des VM).
 
@@ -607,8 +626,10 @@ catalogue depuis les URL brutes épinglées sur le tag de version (ADR 0014).
    instancetypes `polyopenstack-small|medium|large`. Attend la fin des imports.
 6. **Secrets générés s'ils n'existent pas** : `polyopenstack-bootstrap` (mot de passe admin),
    `polyopenstack-jwt`, `polyopenstack-postgres`, `polyopenstack-tls`.
-7. **Poly-OpenStack** : `helm upgrade --install polyopenstack oci://…` (CRD, RBAC,
-   ValidatingAdmissionPolicies, PostgreSQL, contrôleur, API, console). `--wait`.
+7. **Poly-OpenStack** : CRD du chart appliquées (`helm show crds … | kubectl apply --server-side`,
+   car Helm n'installe les CRD de `crds/` qu'une fois et ne les met jamais à jour), puis
+   `helm upgrade --install polyopenstack oci://…` (RBAC, ValidatingAdmissionPolicies, PostgreSQL,
+   contrôleur, API, console). `--wait`.
 8. Affiche l'URL `https://<IP du nœud>:30443` et la commande de lecture du mot de passe admin.
 
 Relancer le script ne recrée ni ne régénère rien d'existant (`helm upgrade --install`,
@@ -708,3 +729,5 @@ Automatisés dans `tests/e2e/` (script bash + kubectl + curl, ou JUnit), exécut
 | 2026-12-14 | Un seul nœud, contrainte définitive : migration implémentée, refusée avec un message clair ([0015](adr/0015-single-node-cluster.md)). |
 | 2026-12-14 | Projet renommé Poly-OpenStack, identifiant technique `polyopenstack` ([0017](adr/0017-project-name-poly-openstack.md)). |
 | 2026-12-14 | Clonage des images autorisé pour le ServiceAccount `default` de chaque tenant ([0018](adr/0018-image-clone-authorization.md)). |
+| 2026-12-15 | La politique de base des tenants admet les pods CDI (`polyopenstack-images`, `cdi`) ([0019](adr/0019-baseline-admits-cdi.md)). |
+| 2026-12-15 | Contrôleur : server-side apply, réparation des dérives toutes les 10 min, nom de compte sans `-` final, CRD réappliquée par `install.sh` à chaque exécution (§ 7.1, 8.3, 12.2). |

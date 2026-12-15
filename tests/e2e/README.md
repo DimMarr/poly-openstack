@@ -6,10 +6,13 @@ them at the end.
 
 | Test | Requirement | Notes |
 |------|-------------|-------|
-| T1 | R1, R2 | account materialisation |
+| T1 | R1, R2, R7 | account materialisation, CRD validation, quota change, suspension, admin account, deletion without leftovers |
 | T2–T4 | R4, R5 | T4 also: allow-all CNP written by alice must not open bob ([ADR 0009](../../docs/adr/0009-network-isolation.md)) |
 | T5 | R3, R6 | synchronous (VM count) and pre-flight (memory) paths ([ADR 0011](../../docs/adr/0011-quotas-and-clear-errors.md)) |
 | T11 | R13 | single node: asserts the clear refusal; multi-node: asserts the migration ([ADR 0015](../../docs/adr/0015-single-node-cluster.md)) |
+
+Tests source `lib.sh` (account creation, kubeconfig extraction, assertions); they need the
+controller of the same version as the chart.
 
 Platform checks, not numbered tests:
 
