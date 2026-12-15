@@ -18,12 +18,25 @@ trap cleanup EXIT
 ok()   { passed=$((passed + 1)); }
 ko()   { failed=$((failed + 1)); echo "FAIL: $*"; }
 
-# can <yes|no> <verb> <resource> [namespace] [extra kubectl args]
+# can <yes|no> <verb> <resource[.group]> [namespace] [--subresource=x]: asks the API server with a
+# SubjectAccessReview, which, unlike `kubectl auth can-i`, needs no discovery (KubeVirt's
+# aggregated subresources and API groups that are not installed, such as snapshots).
 can() {
   want="$1" verb="$2" res="$3" ns="${4:-}"; shift 3; [ $# -gt 0 ] && shift
-  # shellcheck disable=SC2086
-  got="$(kubectl auth can-i "$verb" "$res" ${ns:+-n "$ns"} $USER_ARGS "$@" 2>/dev/null || true)"
-  if [ "$got" = "$want" ]; then ok; else ko "can-i $verb $res ${ns:+-n $ns} $* = ${got:-error}, expected $want"; fi
+  sub=""
+  for a in "$@"; do case "$a" in --subresource=*) sub="${a#--subresource=}" ;; esac; done
+  case "$res" in *.*) resource="${res%%.*}" group="${res#*.}" ;; *) resource="$res" group="" ;; esac
+  got="$(kubectl create -o jsonpath='{.status.allowed}' -f - 2>/dev/null <<YAML || true
+apiVersion: authorization.k8s.io/v1
+kind: SubjectAccessReview
+spec:
+  user: polyopenstack:e2e-rbac
+  groups: [polyopenstack:users]
+  resourceAttributes: { namespace: "$ns", verb: $verb, group: "$group", resource: $resource, subresource: "$sub" }
+YAML
+)"
+  case "$got" in true) got=yes ;; false) got=no ;; esac
+  if [ "$got" = "$want" ]; then ok; else ko "can $verb $res ${ns:+-n $ns} $* = ${got:-error}, expected $want"; fi
 }
 
 # refused <description> <manifest>: the user's server-side dry run must be refused by a policy.
@@ -129,7 +142,7 @@ spec: { endpointSelector: {}, ingress: [{ fromEntities: [all] }] }"
 refused "new policy labelled protected" "apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: { name: e2e-fake, labels: { polyopenstack.polytech.fr/protected: \"true\" } }
-spec: { endpointSelector: {} }"
+spec: { endpointSelector: {}, ingress: [{ fromEndpoints: [{}] }] }"
 accepted "security group policy" "apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: { name: sg-web }

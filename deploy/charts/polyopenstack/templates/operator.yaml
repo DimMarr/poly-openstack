@@ -34,6 +34,11 @@ spec:
               value: {{ .Values.operator.limitRange.defaultCpu | quote }}
             - name: POLYOPENSTACK_LIMIT_RANGE_DEFAULT_MEMORY
               value: {{ .Values.operator.limitRange.defaultMemory | quote }}
+            # Quota of the fields a PolyUser leaves empty
+            {{- range $key, $env := dict "vms" "VMS" "pods" "PODS" "cpu" "CPU" "memory" "MEMORY" "storage" "STORAGE" "volumes" "VOLUMES" "nodePorts" "NODE_PORTS" }}
+            - name: POLYOPENSTACK_DEFAULT_QUOTA_{{ $env }}
+              value: {{ index $.Values.defaultQuota $key | quote }}
+            {{- end }}
           ports:
             - name: http
               containerPort: 8080

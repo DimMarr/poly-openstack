@@ -25,8 +25,23 @@ public final class PolyOpenStack {
 
     public static final String FINALIZER_CLEANUP = GROUP + "/cleanup";
 
-    /** Valid account name: must also form a valid namespace name once prefixed. */
-    public static final String USERNAME_PATTERN = "^[a-z][a-z0-9-]{1,30}$";
+    /** Objects the controller writes (docs/ARCHITECTURE.md, sections 8.3 and 10.1). */
+    public static final String QUOTA_NAME = "polyopenstack-quota";
+    public static final String LIMIT_RANGE_NAME = "polyopenstack-defaults";
+    public static final String USER_ROLE_BINDING = "polyopenstack-user";
+    public static final String USER_CLUSTER_ROLE = "polyopenstack-user";
+    public static final String ADMIN_CLUSTER_ROLE = "polyopenstack-admin";
+    public static final String IMAGE_CLONE_ROLE = "polyopenstack-image-clone";
+    public static final String BASELINE_POLICY = "polyopenstack-baseline";
+    public static final String KUBECONFIG_SECRET = "polyopenstack-kubeconfig";
+    /** Key of the kubeconfig file in the kubeconfig Secrets. */
+    public static final String KUBECONFIG_KEY = "kubeconfig";
+
+    /**
+     * Valid account name, 2 to 31 characters: {@code user-<name>} must be a valid namespace name
+     * (a DNS label, which cannot end with '-').
+     */
+    public static final String USERNAME_PATTERN = "^[a-z][a-z0-9-]{0,29}[a-z0-9]$";
 
     private PolyOpenStack() {
     }
@@ -37,5 +52,27 @@ public final class PolyOpenStack {
 
     public static String kubernetesUser(String username) {
         return K8S_USER_PREFIX + username;
+    }
+
+    /** Kubernetes group of an account, carried by its certificate and by impersonation. */
+    public static String kubernetesGroup(PolyUserSpec.Role role) {
+        return role == PolyUserSpec.Role.admin ? GROUP_ADMINS : GROUP_USERS;
+    }
+
+    public static String tenantPolicy(String username) {
+        return "polyopenstack-tenant-" + username;
+    }
+
+    public static String adminClusterRoleBinding(String username) {
+        return "polyopenstack-admin-" + username;
+    }
+
+    public static String imageCloneRoleBinding(String username) {
+        return "polyopenstack-image-clone-" + username;
+    }
+
+    /** Admins have no namespace: their kubeconfig lives in the system namespace. */
+    public static String adminKubeconfigSecret(String username) {
+        return KUBECONFIG_SECRET + "-" + username;
     }
 }
