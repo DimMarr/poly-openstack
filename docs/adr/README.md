@@ -26,3 +26,4 @@ Format and rules: [0001](0001-record-architecture-decisions.md). New ADR: copy
 | [0019](0019-baseline-admits-cdi.md) | Tenant baseline policy admits the CDI namespaces | Accepted |
 | [0020](0020-api-errors-and-sessions.md) | API errors in French with stable codes; sessions checked on every request | Accepted |
 | [0021](0021-vm-launcher-limits-and-preflight.md) | VM launcher memory limit equal to its request; VM quota pre-flight | Accepted |
+| [0022](0022-volumes-and-attachment.md) | Volumes are blank DataVolumes; hotplug, Recreate for Deployments, single pods recreated | Accepted |
