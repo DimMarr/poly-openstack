@@ -50,6 +50,8 @@ spec:
               value: {{ required "kube.publicUrl is required (install.sh detects it)" .Values.kube.publicUrl | quote }}
             - name: POLYOPENSTACK_VMS_STORAGE_CLASS
               value: {{ .Values.storage.vmClass | quote }}
+            - name: POLYOPENSTACK_VOLUMES_STORAGE_CLASS
+              value: {{ .Values.storage.containerClass | quote }}
             - name: POLYOPENSTACK_VMS_ROOT_DISK_SIZE
               value: {{ .Values.vms.rootDiskSize | quote }}
           ports:

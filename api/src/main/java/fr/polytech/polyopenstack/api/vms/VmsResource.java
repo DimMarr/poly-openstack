@@ -5,8 +5,13 @@ import fr.polytech.polyopenstack.api.audit.Audit;
 import fr.polytech.polyopenstack.api.error.ApiException;
 import fr.polytech.polyopenstack.api.kube.CurrentUser;
 import fr.polytech.polyopenstack.api.kube.QuotaPreflight;
+import fr.polytech.polyopenstack.api.resources.Amounts;
+import fr.polytech.polyopenstack.api.resources.Exposed;
+import fr.polytech.polyopenstack.api.resources.Names;
 import fr.polytech.polyopenstack.api.vms.VmDtos.Context;
 import fr.polytech.polyopenstack.api.vms.VmDtos.VmView;
+import fr.polytech.polyopenstack.api.volumes.Volumes;
+import fr.polytech.polyopenstack.api.workloads.Workloads;
 import fr.polytech.polyopenstack.model.PolyOpenStack;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -26,15 +31,10 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Response;
 import java.math.BigDecimal;
-import java.net.URI;
-import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Pattern;
 import org.eclipse.microprofile.openapi.annotations.Operation;
 import org.eclipse.microprofile.openapi.annotations.media.Content;
@@ -54,15 +54,9 @@ import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 @Tag(name = "Virtual machines")
 public class VmsResource {
 
-    /** DNS label short enough for the root disk name {@code <vm>-root}. */
-    static final Pattern NAME = Pattern.compile("^[a-z]([-a-z0-9]{0,38}[a-z0-9])?$");
-    static final Pattern REFERENCE = Pattern.compile("^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$");
-    /** Any Kubernetes object name: a DNS subdomain (e.g. u1.medium, or a VM made with kubectl). */
-    static final Pattern OBJECT_NAME = Pattern.compile("^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$");
     static final Pattern SSH_KEY = Pattern.compile("^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)"
             + "|sk-ssh-ed25519@openssh\\.com|sk-ecdsa-sha2-nistp256@openssh\\.com) [A-Za-z0-9+/]+={0,3}( [\\x20-\\x7E]*)?$");
     static final String SUBRESOURCES = "/apis/subresources.kubevirt.io/v1/namespaces/%s/virtualmachines/%s/%s";
-    static final Set<String> FINISHED = Set.of("Succeeded", "Failed");
     static final String CLUSTER_INSTANCETYPE = "VirtualMachineClusterInstancetype";
 
     @Schema(name = "CreateVmRequest")
@@ -109,7 +103,7 @@ public class VmsResource {
                     + "included: QUOTA_EXCEEDED creates nothing.")
     @APIResponse(responseCode = "201", description = "Created; the VM is Provisioning while its disk is cloned",
             content = @Content(schema = @Schema(implementation = VmView.class)))
-    @APIResponse(responseCode = "409", description = "QUOTA_EXCEEDED, ALREADY_EXISTS, IMAGE_NOT_READY or VOLUME_IN_USE")
+    @APIResponse(responseCode = "409", description = "QUOTA_EXCEEDED, ALREADY_EXISTS, IMAGE_NOT_READY, VOLUME_NOT_READY or VOLUME_IN_USE")
     public Response create(CreateVm body, @QueryParam("namespace") String namespace) {
         validate(body);
         String ns = current.namespace(namespace);
@@ -132,11 +126,13 @@ public class VmsResource {
                     "L'image " + body.image() + " est encore en cours d'import, réessayez plus tard.");
         }
         requireFreeRootDisk(kube, ns, body.name());
-        requireFreeVolumes(kube, ns, volumes(body));
+        Volumes.requireFree(kube, ns, Names.distinct(body.volumes()));
+        Workloads.requireFreeName(kube, ns, body.name());
 
         QuotaPreflight.check(kube, ns, request(VmDtos.Flavor.of(flavor)));
         VirtualMachine created = kube.resources(VirtualMachine.class).inNamespace(ns)
-                .resource(VmSpecs.virtualMachine(kube, ns, body, volumes(body), groups(body), config.vms()))
+                .resource(VmSpecs.virtualMachine(kube, ns, body, Names.distinct(body.volumes()),
+                        Names.distinct(body.securityGroups()), config.vms()))
                 .create();
         return Response.status(201).entity(VmDtos.view(created, Context.empty())).build();
     }
@@ -205,8 +201,8 @@ public class VmsResource {
         return Response.noContent().build();
     }
 
-    static VirtualMachine require(KubernetesClient kube, String ns, String name) {
-        if (!OBJECT_NAME.matcher(name).matches()) {
+    public static VirtualMachine require(KubernetesClient kube, String ns, String name) {
+        if (!Names.OBJECT_NAME.matcher(name).matches()) {
             throw new ApiException(404, "NOT_FOUND", "Machine virtuelle introuvable.");
         }
         VirtualMachine vm = kube.resources(VirtualMachine.class).inNamespace(ns).withName(name).get();
@@ -230,52 +226,13 @@ public class VmsResource {
         }
     }
 
-    /**
-     * The volumes exist and nothing uses them: ReadWriteOnce does not stop two pods of the same
-     * node from writing to one disk. Stopped VMs count, pods cover running VMs and containers.
-     */
-    static void requireFreeVolumes(KubernetesClient kube, String ns, List<String> volumes) {
-        if (volumes.isEmpty()) {
-            return;
-        }
-        for (String volume : volumes) {
-            if (kube.persistentVolumeClaims().inNamespace(ns).withName(volume).get() == null) {
-                throw ApiException.invalid("volumes", "Volume introuvable : " + volume + ".");
-            }
-        }
-        Set<String> used = new HashSet<>();
-        kube.resources(VirtualMachine.class).inNamespace(ns).list().getItems()
-                .forEach(vm -> used.addAll(VmDtos.claims(vm)));
-        kube.pods().inNamespace(ns).list().getItems().stream()
-                .filter(p -> p.getStatus() == null || !FINISHED.contains(String.valueOf(p.getStatus().getPhase())))
-                .filter(p -> p.getSpec() != null && p.getSpec().getVolumes() != null)
-                .flatMap(p -> p.getSpec().getVolumes().stream())
-                .filter(v -> v.getPersistentVolumeClaim() != null)
-                .forEach(v -> used.add(v.getPersistentVolumeClaim().getClaimName()));
-        for (String volume : volumes) {
-            if (used.contains(volume)) {
-                throw new ApiException(409, "VOLUME_IN_USE", "Le volume " + volume
-                        + " est déjà utilisé par une autre machine virtuelle ou un conteneur.");
-            }
-        }
-    }
-
     Context context(KubernetesClient kube, String ns) {
         return new Context(
                 kube.resources(VirtualMachineInstance.class).inNamespace(ns).list().getItems(),
                 kube.resources(DataVolume.class).inNamespace(ns).list().getItems(),
                 kube.v1().events().inNamespace(ns).list().getItems(),
                 kube.services().inNamespace(ns).list().getItems(),
-                nodeAddress());
-    }
-
-    /** Address shown for an exposure: the host of the public API URL (single node, docs/adr/0010). */
-    String nodeAddress() {
-        try {
-            return URI.create(config.kube().publicUrl()).getHost();
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
+                Exposed.nodeAddress(config));
     }
 
     /**
@@ -297,12 +254,12 @@ public class VmsResource {
                 .multiply(vcpus).add(Quantity.getAmountInBytes(new Quantity(vms.launcherCpuOverhead())));
         Map<String, Quantity> request = new LinkedHashMap<>();
         request.put("pods", new Quantity("1"));
-        request.put("requests.cpu", VmDtos.millicores(cpu));
-        request.put("requests.memory", new Quantity(VmDtos.mebibytes(memory)));
+        request.put("requests.cpu", Amounts.millicores(cpu));
+        request.put("requests.memory", new Quantity(Amounts.mebibytes(memory)));
         // The namespace label auto-memory-limits-ratio=1 makes the compute container's limit equal
         // its request; only the console log sidecar has a higher limit (docs/adr/0021).
-        request.put("limits.memory", new Quantity(VmDtos.mebibytes(memoryLimit)));
-        request.put("requests.storage", new Quantity(VmDtos.mebibytes(disk)));
+        request.put("limits.memory", new Quantity(Amounts.mebibytes(memoryLimit)));
+        request.put("requests.storage", new Quantity(Amounts.mebibytes(disk)));
         request.put("persistentvolumeclaims", new Quantity("1"));
         return request;
     }
@@ -312,14 +269,13 @@ public class VmsResource {
             throw ApiException.invalid("Corps de requête manquant.");
         }
         Map<String, Object> fields = new LinkedHashMap<>();
-        if (body.name() == null || !NAME.matcher(body.name()).matches()) {
-            fields.put("name", "Nom invalide : minuscules, chiffres et tirets, 40 caractères au plus, "
-                    + "commençant par une lettre.");
+        if (body.name() == null || !Names.NAME.matcher(body.name()).matches()) {
+            fields.put("name", Names.NAME_MESSAGE);
         }
-        if (body.image() == null || !REFERENCE.matcher(body.image()).matches()) {
+        if (body.image() == null || !Names.REFERENCE.matcher(body.image()).matches()) {
             fields.put("image", "Image manquante ou invalide.");
         }
-        if (body.flavor() == null || !OBJECT_NAME.matcher(body.flavor()).matches()) {
+        if (body.flavor() == null || !Names.OBJECT_NAME.matcher(body.flavor()).matches()) {
             fields.put("flavor", "Gabarit manquant ou invalide.");
         }
         String key = body.sshPublicKey() == null ? "" : body.sshPublicKey().strip();
@@ -327,26 +283,11 @@ public class VmsResource {
             fields.put("sshPublicKey", "Clé SSH publique invalide (format OpenSSH attendu, ex. « ssh-ed25519 AAAA… »).");
         }
         for (String v : body.volumes() == null ? List.<String>of() : body.volumes()) {
-            if (v == null || !REFERENCE.matcher(v).matches() || v.length() > 58) {
+            if (!Names.validVolume(v)) {
                 fields.put("volumes", "Nom de volume invalide : " + v + ".");
             }
         }
-        for (String g : body.securityGroups() == null ? List.<String>of() : body.securityGroups()) {
-            if (g == null || !REFERENCE.matcher(g).matches() || g.length() > 30) {
-                fields.put("securityGroups", "Nom de groupe de sécurité invalide : " + g + ".");
-            }
-        }
-        if (!fields.isEmpty()) {
-            throw new ApiException(400, "INVALID", "Requête invalide : " + String.join(", ", fields.keySet()) + ".",
-                    Map.of("fields", fields));
-        }
-    }
-
-    static List<String> volumes(CreateVm body) {
-        return body.volumes() == null ? List.of() : new ArrayList<>(new LinkedHashSet<>(body.volumes()));
-    }
-
-    static List<String> groups(CreateVm body) {
-        return body.securityGroups() == null ? List.of() : new ArrayList<>(new LinkedHashSet<>(body.securityGroups()));
+        Names.checkSecurityGroups(body.securityGroups(), fields);
+        Names.throwIfInvalid(fields);
     }
 }

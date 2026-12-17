@@ -154,7 +154,8 @@ install_cdi() {
   # - HonorWaitForFirstConsumer: local-path is WaitForFirstConsumer; golden images request
   #   immediate binding instead (deploy/catalog/README.md).
   # - Small importer/cloner pods: clone pods run in the tenant namespace and count in its quota
-  #   (docs/adr/0011-quotas-and-clear-errors.md).
+  #   (docs/adr/0011-quotas-and-clear-errors.md). The API's pre-flight counts these values for each
+  #   new volume: keep polyopenstack.volumes.importer-* of the API in sync.
   kubectl apply --server-side --force-conflicts --field-manager=polyopenstack-install -f - <<'YAML'
 apiVersion: cdi.kubevirt.io/v1beta1
 kind: CDI

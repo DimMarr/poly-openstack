@@ -569,11 +569,11 @@ namespace, un utilisateur reçoit le `403` de Kubernetes (T3, ADR 0020).
 | GET/DELETE | `/vms/{name}` | Détail (état, IP, nœud) / supprimer |
 | POST | `/vms/{name}/start`, `/stop`, `/restart` | Subresources KubeVirt |
 | GET/POST | `/workloads` | Lister / créer `{name, kind: Pod|Deployment, image, replicas, env, ports, cpu, memory, volumes[], securityGroups[]}` |
-| GET/PATCH/DELETE | `/workloads/{name}` | Détail / update (image, env, ressources) / supprimer |
+| GET/PATCH/DELETE | `/workloads/{name}` | Détail / update (image, env, cpu, memory) / supprimer |
 | POST | `/workloads/{name}/scale` | `{replicas}` |
-| GET | `/pods` | Pods avec état, IP, nœud |
-| GET/POST/DELETE | `/volumes`, `/volumes/{name}` | PVC `local-path` |
-| POST | `/volumes/{name}/attach`, `/detach` | `{target: {kind: vm|workload, name}}` |
+| GET | `/pods` | Pods avec état, IP, nœud, `problem` |
+| GET/POST/DELETE | `/volumes`, `/volumes/{name}` | `{name, size}` ; PVC `local-path` créé par un `DataVolume` vide (ADR 0022), état et utilisateurs (`usedBy`) |
+| POST | `/volumes/{name}/attach`, `/detach` | `{target: {kind: vm|workload, name}, mountPath}` ; la réponse dit l'effet (`HOTPLUG`, `NEXT_START`, `ROLLOUT`, `RECREATED`) |
 | GET/POST/PUT/DELETE | `/security-groups`, `/security-groups/{name}` | CNP `sg-*` |
 | GET/POST/DELETE | `/exposures`, `/exposures/{name}` | Services NodePort |
 
@@ -619,9 +619,23 @@ déjà existant (`409 ALREADY_EXISTS`) est refusé. Le nombre de VM n'est pas v�
 `Failure`, sinon du dernier événement `Warning` du démarrage en cours (VM, VMI, ou erreur du disque racine ;
 les étapes normales du clonage CDI sont ignorées), tant qu'elle n'est pas dans l'état demandé ; un refus de quota y est traduit en message français.
 
-**Volumes** : PVC `local-path` RWO (VM et conteneurs). Attacher à une VM :
-hotplug (`addvolume`, feature gate `HotplugVolumes`) ; à un Deployment : patch du template
-(redémarrage progressif des pods). La console l'indique.
+**Conteneurs** : `Deployment` ou pod seul, un conteneur, label `workload` et `sg-*` sur le pod,
+`automountServiceAccountToken: false`. Mémoire : limite égale à la demande. CPU : demande, et une
+limite d'au moins 500m (sinon celle du LimitRange, inférieure à une grande demande, rendrait le pod
+invalide). Vérification préalable du quota : réplicas × ressources à la création, réplicas ajoutés
+au scale, pod supplémentaire de la mise à jour progressive au PATCH. Un pod seul est immuable : le
+modifier le supprime puis le recrée. Le champ `problem` vient de la condition `ReplicaFailure`
+(quota), sinon de l'état des pods (image introuvable, arrêts en boucle, pas de nœud). VM,
+Deployments et pods seuls partagent les mêmes noms (`409 ALREADY_EXISTS`), car les Services
+sélectionnent `workload=<nom>`.
+
+**Volumes** (ADR 0022) : PVC `local-path` RWO (VM et conteneurs), créé par un `DataVolume` CDI
+`blank` de même nom qui y écrit un `disk.img` vide : KubeVirt ne sait pas attacher à chaud un PVC
+sans image. Un seul utilisateur à la fois (`409 VOLUME_IN_USE`). Attacher à une VM en marche :
+hotplug (`addvolume`, sans feature gate) ; un PVC créé avec kubectl, ou un disque donné à la création
+de la VM, ne change que VM arrêtée. À un Deployment : patch du template, stratégie `Recreate` (deux
+générations de pods n'écrivent jamais sur les mêmes fichiers). À un pod seul : recréation. La réponse
+l'indique. Les conteneurs montent le sous-répertoire `data` du volume, sans voir `disk.img`.
 
 **Migration** : seul l'admin peut la déclencher. **Impossible sur notre cluster** (un seul
 nœud, contrainte définitive) : l'API refuse avec un message clair si la VMI n'est pas
@@ -770,3 +784,4 @@ Automatisés dans `tests/e2e/` (script bash + kubectl + curl, ou JUnit), exécut
 | 2026-12-17 | `install.sh` : Helm n'installe plus les CRD (`--skip-crds`), le script les applique lui-même (§ 12.2). |
 | 2026-12-17 | Erreurs de l'API en français avec codes stables, `?namespace=` transmis à Kubernetes pour tous, session et `PolyUser` vérifiés à chaque requête ([0020](adr/0020-api-errors-and-sessions.md)). |
 | 2026-12-17 | Limite mémoire des `virt-launcher` égale à leur demande (label de namespace), vérification préalable des VM sans le nombre de VM ([0021](adr/0021-vm-launcher-limits-and-preflight.md)). |
+| 2026-12-17 | Volumes créés par un `DataVolume` vide (hotplug), un seul utilisateur à la fois, `Recreate` pour un Deployment avec volume, pod seul recréé ([0022](adr/0022-volumes-and-attachment.md)). |

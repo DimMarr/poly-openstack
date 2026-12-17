@@ -11,6 +11,8 @@ them at the end.
 | T3 | R4 | through the API: the 403 must come from Kubernetes (`details.source`) and name alice; impersonation headers sent by the client are ignored ([ADR 0020](../../docs/adr/0020-api-errors-and-sessions.md)) |
 | T5 | R3, R6 | synchronous (VM count, refused by Kubernetes) and pre-flight (memory, nothing created) paths ([ADR 0011](../../docs/adr/0011-quotas-and-clear-errors.md), [0021](../../docs/adr/0021-vm-launcher-limits-and-preflight.md)); boots one Alpine VM |
 | T8 | R8, R10, R14 | one VM per ready image, in turn: running with IP and node, SSH from a pod of the namespace as the image's default user (key injection), stop/start/restart (new VMI), delete with its root disk; about 10 min on the course node |
+| T9 | R9, R10, R14 | a Deployment scaled 1 to 3, every pod with IP and node, image and environment changed, quota refusals (pre-flight and asynchronous), bad image reported, deleted with its pods; a single pod |
+| T10 | R11 | a volume hotplugged into a running VM (formatted and written in the guest), kept across stop/start, detached, then attached to a Deployment and to a single pod; refused while in use; a plain PVC only on a stopped VM ([ADR 0022](../../docs/adr/0022-volumes-and-attachment.md)); about 5 min |
 | T12 | R16 | both API replicas answer the same session with the same list; an API pod deleted during use costs no request |
 | T11 | R13 | single node: asserts the clear refusal; multi-node: asserts the migration ([ADR 0015](../../docs/adr/0015-single-node-cluster.md)) |
 

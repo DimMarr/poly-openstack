@@ -18,6 +18,27 @@ public interface ApiConfig {
 
     Vms vms();
 
+    Volumes volumes();
+
+    /** docs/adr/0022 */
+    interface Volumes {
+        String storageClass();
+
+        /** CDI pod that writes the empty disk of a new volume: podResourceRequirements of install.sh. */
+        String importerCpu();
+
+        String importerMemory();
+
+        String importerMemoryLimit();
+
+        /** KubeVirt pod that holds the volumes hotplugged into a running VM. */
+        String hotplugCpu();
+
+        String hotplugMemory();
+
+        String hotplugMemoryLimit();
+    }
+
     interface Vms {
         /** StorageClass of the root disks cloned from the images (docs/adr/0007). */
         String storageClass();

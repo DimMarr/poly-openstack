@@ -1,12 +1,12 @@
 package fr.polytech.polyopenstack.api.vms;
 
 import fr.polytech.polyopenstack.api.error.QuotaErrors;
+import fr.polytech.polyopenstack.api.resources.Exposed;
+import fr.polytech.polyopenstack.api.resources.Problem;
 import fr.polytech.polyopenstack.model.PolyOpenStack;
 import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.IntOrString;
-import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.Service;
-import io.fabric8.kubernetes.api.model.ServicePort;
 import io.kubevirt.cdi.v1beta1.DataSource;
 import io.kubevirt.cdi.v1beta1.DataVolume;
 import io.kubevirt.instancetype.v1beta1.VirtualMachineClusterInstancetype;
@@ -15,9 +15,7 @@ import io.kubevirt.v1.VirtualMachineInstance;
 import io.kubevirt.v1.virtualmachineinstancestatus.Interfaces;
 import io.kubevirt.v1.virtualmachinespec.DataVolumeTemplates;
 import io.kubevirt.v1.virtualmachinestatus.Conditions;
-import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -84,12 +82,6 @@ public final class VmDtos {
                     annotations.getOrDefault(PolyOpenStack.ANNOTATION_DISPLAY_NAME, ds.getMetadata().getName()),
                     annotations.get(PolyOpenStack.ANNOTATION_DEFAULT_USER), ready);
         }
-    }
-
-    @Schema(name = "Problem", description = "Why a VM or workload is not running, e.g. a quota refusal of its pod")
-    public record Problem(
-            @Schema(description = "QUOTA_EXCEEDED, or the Kubernetes reason") String code,
-            @Schema(description = "Shown to the user; in French for a quota refusal") String message) {
     }
 
     @Schema(name = "VirtualMachine")
@@ -166,26 +158,8 @@ public final class VmDtos {
         return new VmView(name, namespace, printable, status != null && Boolean.TRUE.equals(status.getReady()),
                 spec == null ? null : spec.getRunStrategy(),
                 spec == null || spec.getInstancetype() == null ? null : spec.getInstancetype().getName(),
-                image, progress, ip, node, externalAddresses(name, ctx), volumes, groups,
+                image, progress, ip, node, Exposed.addresses(name, ctx.services(), ctx.nodeAddress()), volumes, groups,
                 problem(vm, printable, ctx), vm.getMetadata().getCreationTimestamp());
-    }
-
-    static List<String> externalAddresses(String workload, Context ctx) {
-        List<String> result = new ArrayList<>();
-        for (Service svc : ctx.services()) {
-            if (svc.getSpec() == null || !"NodePort".equals(svc.getSpec().getType())
-                    || svc.getSpec().getSelector() == null
-                    || !workload.equals(svc.getSpec().getSelector().get(PolyOpenStack.LABEL_WORKLOAD))) {
-                continue;
-            }
-            for (ServicePort port : svc.getSpec().getPorts()) {
-                if (port.getNodePort() != null) {
-                    result.add((ctx.nodeAddress() == null ? "" : ctx.nodeAddress()) + ":" + port.getNodePort());
-                }
-            }
-        }
-        result.sort(null);
-        return result;
     }
 
     /**
@@ -202,13 +176,13 @@ public final class VmDtos {
         }
         Optional<Conditions> failure = failure(vm);
         if (failure.isPresent()) {
-            return fromMessage(failure.get().getReason(), failure.get().getMessage());
+            return Problem.of(failure.get().getReason(), failure.get().getMessage());
         }
         Optional<Event> warning = ctx.events().stream()
                 .filter(e -> relevant(e, vm, ctx))
-                .max(Comparator.comparing(VmDtos::eventTime));
+                .max(Comparator.comparing(Problem::eventTime));
         if (warning.isPresent()) {
-            return fromMessage(warning.get().getReason(), warning.get().getMessage());
+            return Problem.of(warning.get().getReason(), warning.get().getMessage());
         }
         if (printable != null && ERROR_STATES.contains(printable)) {
             return new Problem(printable, "La machine virtuelle est en erreur (" + printable + ").");
@@ -229,20 +203,17 @@ public final class VmDtos {
         }
         String name = vm.getMetadata().getName();
         String kind = String.valueOf(e.getInvolvedObject().getKind());
-        Instant created = instant(vm.getMetadata().getCreationTimestamp());
+        Instant created = Problem.instant(vm.getMetadata().getCreationTimestamp());
         if (VM_KINDS.contains(kind) && name.equals(e.getInvolvedObject().getName())) {
             Instant started = ctx.vmis().stream().filter(i -> name.equals(i.getMetadata().getName())).findFirst()
-                    .map(i -> instant(i.getMetadata().getCreationTimestamp())).orElse(created);
-            return !eventTime(e).isBefore(started.isAfter(created) ? started : created);
+                    .map(i -> Problem.instant(i.getMetadata().getCreationTimestamp())).orElse(created);
+            return !Problem.eventTime(e).isBefore(started.isAfter(created) ? started : created);
         }
         String disk = name + ROOT_DISK_SUFFIX;
         if (DISK_KINDS.contains(kind) && disk.equals(e.getInvolvedObject().getName())) {
             boolean cloned = ctx.dataVolumes().stream().anyMatch(dv -> disk.equals(dv.getMetadata().getName())
                     && dv.getStatus() != null && "Succeeded".equals(dv.getStatus().getPhase()));
-            String reason = String.valueOf(e.getReason());
-            boolean error = reason.startsWith("Err") || reason.endsWith("Failed")
-                    || QuotaErrors.parse(e.getMessage()).isPresent();
-            return !cloned && error && !eventTime(e).isBefore(created);
+            return !cloned && Problem.diskError(e) && !Problem.eventTime(e).isBefore(created);
         }
         return false;
     }
@@ -256,27 +227,8 @@ public final class VmDtos {
                 .findFirst();
     }
 
-    static Problem fromMessage(String reason, String message) {
-        var overruns = QuotaErrors.parse(message);
-        if (overruns.isPresent()) {
-            return new Problem(QuotaErrors.CODE,
-                    QuotaErrors.exception(overruns.get(), "kubernetes").getMessage());
-        }
-        return new Problem(reason == null ? "Error" : reason, message);
-    }
-
-    private static Instant eventTime(Event e) {
-        String t = e.getLastTimestamp() != null ? e.getLastTimestamp()
-                : e.getEventTime() != null ? e.getEventTime().getTime() : e.getMetadata().getCreationTimestamp();
-        return instant(t);
-    }
-
-    private static Instant instant(String timestamp) {
-        return timestamp == null ? Instant.EPOCH : OffsetDateTime.parse(timestamp).toInstant();
-    }
-
     /** PVCs a VM uses, its DataVolumes included (a DataVolume and its PVC share their name). */
-    static List<String> claims(VirtualMachine vm) {
+    public static List<String> claims(VirtualMachine vm) {
         var template = vm.getSpec() == null ? null : vm.getSpec().getTemplate();
         if (template == null || template.getSpec() == null || template.getSpec().getVolumes() == null) {
             return List.of();
@@ -291,16 +243,5 @@ public final class VmDtos {
             }
         });
         return claims;
-    }
-
-    /** {@code 813694976} bytes as {@code 776Mi}, rounded up: for messages. */
-    public static String mebibytes(BigDecimal bytes) {
-        BigDecimal mi = bytes.divide(BigDecimal.valueOf(1024L * 1024L), 0, java.math.RoundingMode.CEILING);
-        return mi.toPlainString() + "Mi";
-    }
-
-    public static Quantity millicores(BigDecimal cores) {
-        return new Quantity(cores.multiply(BigDecimal.valueOf(1000)).setScale(0, java.math.RoundingMode.CEILING)
-                .toPlainString() + "m");
     }
 }

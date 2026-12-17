@@ -22,34 +22,7 @@ status_is "alice lists the images" 200 alice GET /images
 images="$(body '[.[] | select(.ready) | .name + "=" + .defaultUser] | join(" ")')"
 equals "both images are ready" 2 "$(body '[.[] | select(.ready)] | length')"
 
-# SSH client pod in alice's namespace, holding the private key (created as cluster admin).
-kubectl -n "$NS" create secret generic t8-key --from-file=id="$E2E_TMP/id" >/dev/null
-kubectl -n "$NS" apply -f - >/dev/null <<YAML
-apiVersion: v1
-kind: Pod
-metadata: { name: t8-ssh }
-spec:
-  automountServiceAccountToken: false
-  containers:
-    - name: ssh
-      image: docker.io/library/alpine:3.23
-      command: [sh, -c, "apk add --no-cache openssh-client >/dev/null && cp /key/id /root/id && chmod 600 /root/id && sleep 3600"]
-      volumeMounts: [{ name: key, mountPath: /key }]
-  volumes: [{ name: key, secret: { secretName: t8-key } }]
-YAML
-kubectl -n "$NS" wait pod/t8-ssh --for=condition=Ready --timeout=120s >/dev/null
-
-# guest_ssh <user> <ip> <command>: runs a command in the guest, retrying while it boots.
-guest_ssh() {
-  for _ in $(seq 1 36); do
-    if out="$(kubectl -n "$NS" exec t8-ssh -- ssh -i /root/id -o StrictHostKeyChecking=no \
-         -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o BatchMode=yes "$1@$2" "$3" 2>/dev/null)"; then
-      echo "$out"; return 0
-    fi
-    sleep 5
-  done
-  return 1
-}
+ssh_client "$NS" "$E2E_TMP/id"
 
 for entry in $images; do
   image="${entry%%=*}"; login="${entry#*=}"; vm="t8-$image"
