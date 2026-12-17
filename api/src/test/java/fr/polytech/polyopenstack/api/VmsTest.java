@@ -141,6 +141,7 @@ class VmsTest {
                 .withNewMetadata().withName("data").endMetadata()
                 .withNewSpec().withAccessModes("ReadWriteOnce").withNewResources()
                 .addToRequests("storage", new Quantity("1Gi")).endResources().endSpec().build()).create();
+        NetworkTest.group(alice, "ssh", 22).statusCode(201);
         drain();
 
         given().cookie(COOKIE, alice).contentType(ContentType.JSON)

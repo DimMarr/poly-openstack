@@ -6,8 +6,11 @@ import fr.polytech.polyopenstack.api.error.ApiException;
 import fr.polytech.polyopenstack.api.error.QuotaErrors;
 import fr.polytech.polyopenstack.api.kube.CurrentUser;
 import fr.polytech.polyopenstack.api.kube.QuotaPreflight;
+import fr.polytech.polyopenstack.api.network.Exposures;
+import fr.polytech.polyopenstack.api.network.SecurityGroups;
 import fr.polytech.polyopenstack.api.resources.Amounts;
 import fr.polytech.polyopenstack.api.resources.Exposed;
+import fr.polytech.polyopenstack.api.resources.Labels;
 import fr.polytech.polyopenstack.api.resources.Names;
 import fr.polytech.polyopenstack.api.volumes.Volumes;
 import fr.polytech.polyopenstack.api.workloads.WorkloadDtos.Kind;
@@ -92,7 +95,7 @@ public class WorkloadsResource {
             @Schema(description = "CPU request of each replica, 100m by default", examples = "250m") String cpu,
             @Schema(description = "Memory of each replica (request and limit), 128Mi by default") String memory,
             List<Mount> volumes,
-            @Schema(description = "Security groups to attach (label sg-<name>)") List<String> securityGroups) {
+            @Schema(description = "Existing security groups to attach") List<String> securityGroups) {
     }
 
     @Schema(name = "UpdateWorkloadRequest", description = "Missing fields do not change; env replaces all the variables")
@@ -148,6 +151,7 @@ public class WorkloadsResource {
         String ns = current.namespace(namespace);
         KubernetesClient kube = current.kube();
         Workloads.requireFreeNameForContainer(kube, ns, body.name());
+        SecurityGroups.requireAttachable(kube, ns, Names.distinct(body.securityGroups()));
         List<Mount> mounts = body.volumes() == null ? List.of() : body.volumes();
         Map<String, PersistentVolumeClaim> claims = Volumes.requireFree(kube, ns, mounts.stream().map(Mount::name).toList());
 
@@ -169,12 +173,7 @@ public class WorkloadsResource {
         int replicas = body.kind() == Kind.Pod || body.replicas() == null ? 1 : body.replicas();
         checkQuota(kube, ns, replicas, times(Workloads.perPod(spec), replicas));
 
-        Map<String, String> labels = new LinkedHashMap<>();
-        labels.put(PolyOpenStack.LABEL_MANAGED_BY, PolyOpenStack.MANAGED_BY_VALUE);
-        String owner = PolyOpenStack.namespaceOwner(ns);
-        if (owner != null) {
-            labels.put(PolyOpenStack.LABEL_OWNER, owner);
-        }
+        Map<String, String> labels = Labels.of(ns);
         labels.put(PolyOpenStack.LABEL_WORKLOAD, body.name());
         Map<String, String> podLabels = new LinkedHashMap<>(labels);
         Names.distinct(body.securityGroups()).forEach(g -> podLabels.put(PolyOpenStack.LABEL_SECURITY_GROUP_PREFIX + g, "true"));
@@ -262,7 +261,7 @@ public class WorkloadsResource {
     @DELETE
     @Path("/{name}")
     @Audit("workload.delete")
-    @Operation(summary = "Delete a workload and its pods", description = "Attached volumes are kept.")
+    @Operation(summary = "Delete a workload and its pods", description = "Its exposures go with it. Attached volumes are kept.")
     @APIResponse(responseCode = "204", description = "Deleted")
     public Response delete(@PathParam("name") String name, @QueryParam("namespace") String namespace) {
         String ns = current.namespace(namespace);
@@ -272,6 +271,8 @@ public class WorkloadsResource {
             kube.resource(found.deployment()).delete();
         } else {
             kube.resource(found.pod()).delete();
+            // Nothing owns them, unlike those of a Deployment: changing a single pod recreates it.
+            Exposures.deleteOf(kube, ns, name);
         }
         return Response.noContent().build();
     }
@@ -333,7 +334,7 @@ public class WorkloadsResource {
     }
 
     /** Only what increases is checked: using less is always allowed, even over the quota. */
-    private static void checkQuota(KubernetesClient kube, String ns, int pods, Map<String, BigDecimal> amounts) {
+    static void checkQuota(KubernetesClient kube, String ns, int pods, Map<String, BigDecimal> amounts) {
         Map<String, Quantity> request = new LinkedHashMap<>();
         if (pods > 0) {
             request.put("pods", new Quantity(String.valueOf(pods)));

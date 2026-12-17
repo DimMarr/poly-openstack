@@ -6,12 +6,13 @@ import fr.polytech.polyopenstack.api.error.ApiException;
 import fr.polytech.polyopenstack.api.error.QuotaErrors;
 import fr.polytech.polyopenstack.api.kube.CurrentUser;
 import fr.polytech.polyopenstack.api.kube.QuotaPreflight;
+import fr.polytech.polyopenstack.api.resources.Labels;
 import fr.polytech.polyopenstack.api.resources.Names;
+import fr.polytech.polyopenstack.api.resources.Target;
 import fr.polytech.polyopenstack.api.volumes.VolumeDtos.AttachmentView;
 import fr.polytech.polyopenstack.api.volumes.VolumeDtos.VolumeView;
 import fr.polytech.polyopenstack.api.volumes.Volumes.Consumer;
 import fr.polytech.polyopenstack.api.workloads.WorkloadVolumes;
-import fr.polytech.polyopenstack.model.PolyOpenStack;
 import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
 import io.fabric8.kubernetes.api.model.Pod;
@@ -61,11 +62,6 @@ public class VolumesResource {
     public record CreateVolume(
             @Schema(description = "DNS label, at most 40 characters") String name,
             @Schema(description = "In Mi, Gi or Ti, at least 10Mi", examples = "1Gi") String size) {
-    }
-
-    @Schema(name = "VolumeTarget")
-    public record Target(
-            @Schema(description = "vm or workload", enumeration = {Volumes.VM, Volumes.WORKLOAD}) String kind, String name) {
     }
 
     @Schema(name = "AttachVolumeRequest")
@@ -125,12 +121,7 @@ public class VolumesResource {
         request.put("limits.memory", new Quantity(volumes.importerMemoryLimit()));
         QuotaPreflight.check(kube, ns, request);
 
-        Map<String, String> labels = new LinkedHashMap<>();
-        labels.put(PolyOpenStack.LABEL_MANAGED_BY, PolyOpenStack.MANAGED_BY_VALUE);
-        String owner = PolyOpenStack.namespaceOwner(ns);
-        if (owner != null) {
-            labels.put(PolyOpenStack.LABEL_OWNER, owner);
-        }
+        Map<String, String> labels = Labels.of(ns);
         // "pvc" rather than "storage": CDI does not enlarge the PVC, the quota counts the size asked.
         DataVolume volume = kube.getKubernetesSerialization().convertValue(Map.of(
                 "apiVersion", "cdi.kubevirt.io/v1beta1",
@@ -185,7 +176,7 @@ public class VolumesResource {
                     + "and created again, since its volumes are immutable. The response says which.")
     @APIResponse(responseCode = "409", description = "VOLUME_IN_USE, VOLUME_NOT_READY, INVALID_STATE or QUOTA_EXCEEDED")
     public AttachmentView attach(@PathParam("name") String name, Attach body, @QueryParam("namespace") String namespace) {
-        Target target = requireTarget(body == null ? null : body.target());
+        Target target = Target.require(body == null ? null : body.target());
         String mountPath = body.mountPath() == null ? WorkloadVolumes.defaultMountPath(name) : body.mountPath();
         if (Volumes.WORKLOAD.equals(target.kind()) && !WorkloadVolumes.validMountPath(mountPath)) {
             throw ApiException.invalid("mountPath", WorkloadVolumes.MOUNT_PATH_MESSAGE);
@@ -210,7 +201,7 @@ public class VolumesResource {
                     + "is stopped.")
     @APIResponse(responseCode = "409", description = "NOT_ATTACHED or INVALID_STATE")
     public AttachmentView detach(@PathParam("name") String name, Detach body, @QueryParam("namespace") String namespace) {
-        Target target = requireTarget(body == null ? null : body.target());
+        Target target = Target.require(body == null ? null : body.target());
         String ns = current.namespace(namespace);
         KubernetesClient kube = current.kube();
         requireExisting(kube, ns, name);
@@ -253,14 +244,6 @@ public class VolumesResource {
             fields.put("size", "Taille invalide : en Mi, Gi ou Ti, 10Mi au moins (ex. 1Gi).");
         }
         Names.throwIfInvalid(fields);
-    }
-
-    private static Target requireTarget(Target target) {
-        if (target == null || target.name() == null
-                || !Volumes.VM.equals(target.kind()) && !Volumes.WORKLOAD.equals(target.kind())) {
-            throw ApiException.invalid("target", "Cible invalide : {kind: vm ou workload, name}.");
-        }
-        return target;
     }
 
     private static void requireName(String name) {

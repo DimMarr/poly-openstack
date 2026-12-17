@@ -19,7 +19,7 @@ public final class Names {
     public static final Pattern OBJECT_NAME = Pattern.compile("^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$");
 
     private static final int MAX_VOLUME = 58;
-    private static final int MAX_SECURITY_GROUP = 30;
+    private static final int MAX_SECURITY_GROUP = 60; // its label name sg-<name> has at most 63 characters
 
     private Names() {
     }
@@ -29,10 +29,14 @@ public final class Names {
         return name != null && name.length() <= MAX_VOLUME && REFERENCE.matcher(name).matches();
     }
 
+    public static boolean validSecurityGroup(String name) {
+        return name != null && name.length() <= MAX_SECURITY_GROUP && REFERENCE.matcher(name).matches();
+    }
+
     /** Adds an error to {@code fields} if a security group name is invalid. */
     public static void checkSecurityGroups(List<String> groups, Map<String, Object> fields) {
         for (String g : groups == null ? List.<String>of() : groups) {
-            if (g == null || g.length() > MAX_SECURITY_GROUP || !REFERENCE.matcher(g).matches()) {
+            if (!validSecurityGroup(g)) {
                 fields.put("securityGroups", "Nom de groupe de sécurité invalide : " + g + ".");
             }
         }

@@ -1,6 +1,7 @@
 package fr.polytech.polyopenstack.api.vms;
 
 import fr.polytech.polyopenstack.api.ApiConfig;
+import fr.polytech.polyopenstack.api.resources.Labels;
 import fr.polytech.polyopenstack.model.PolyOpenStack;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.kubevirt.v1.VirtualMachine;
@@ -30,12 +31,7 @@ final class VmSpecs {
         String name = body.name();
         String rootDisk = name + VmDtos.ROOT_DISK_SUFFIX;
 
-        Map<String, String> labels = new LinkedHashMap<>();
-        labels.put(PolyOpenStack.LABEL_MANAGED_BY, PolyOpenStack.MANAGED_BY_VALUE);
-        String owner = PolyOpenStack.namespaceOwner(namespace);
-        if (owner != null) {
-            labels.put(PolyOpenStack.LABEL_OWNER, owner);
-        }
+        Map<String, String> labels = Labels.of(namespace);
         labels.put(PolyOpenStack.LABEL_WORKLOAD, name);
         Map<String, String> templateLabels = new LinkedHashMap<>(labels);
         securityGroups.forEach(g -> templateLabels.put(PolyOpenStack.LABEL_SECURITY_GROUP_PREFIX + g, "true"));
