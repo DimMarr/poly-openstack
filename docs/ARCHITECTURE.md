@@ -471,11 +471,14 @@ spec:
 
 Sources proposées dans la console : `world` (extérieur du cluster) ou « même namespace ».
 Attacher un groupe à une charge = ajouter le label `polyopenstack.polytech.fr/sg-<sgname>: "true"`
-au template de la VM ou du Deployment.
+au template de la VM ou du Deployment (ADR 0023). Pour une VM en marche, l'API l'ajoute aussi à la VMI
+et au pod `virt-launcher` : l'effet est immédiat, sans redémarrage, comme pour un pod seul. Un
+Deployment remplace ses pods. La réponse l'indique (`LIVE`, `NEXT_START`, `ROLLOUT`). Un groupe attaché
+ne peut pas être supprimé (`409 SECURITY_GROUP_IN_USE`) et un groupe inconnu est refusé à la création
+d'une charge : un label orphelin ouvrirait des ports si un groupe de ce nom était créé ensuite.
 
-**À vérifier sur le cluster** : le trafic NodePort venant de l'extérieur est bien vu avec
-l'identité `world` (dépend de `kubeProxyReplacement` et d'`externalTrafficPolicy`), et ouvrir un
-port à `world` n'ouvre rien aux autres namespaces. Test e2e dédié (§ 14).
+**Vérifié sur le cluster** (ADR 0009, T6 et T7) : le trafic NodePort venant de l'extérieur est vu avec
+l'identité `world`, et ouvrir un port à `world` n'ouvre rien aux autres namespaces utilisateurs.
 
 ### 10.3 Exposition (« IP flottante »)
 
@@ -483,7 +486,10 @@ Pas d'IP disponible : l'équivalent d'une IP flottante est un **Service `NodePor
 `Service type: NodePort` sélectionnant `polyopenstack.polytech.fr/workload=<name>`, port choisi par
 Kubernetes dans 30000–32767, comptabilisé par le quota `services.nodeports`. La console affiche
 l'adresse `<IP d'un nœud>:<nodePort>`. Pour être joignable, le port doit aussi être ouvert par un
-groupe de sécurité ; la console propose de le créer dans la même action.
+groupe de sécurité ; la console propose de le créer dans la même action (`openPort`, ADR 0023). Ce
+groupe, du nom de l'exposition, sélectionne `workload=<name>` : rien ne redémarre, et il est supprimé
+avec l'exposition. Une exposition est supprimée avec sa VM ou sa charge. Sans `openPort`, la réponse
+dit si le port est ouvert (`open`).
 
 À justifier dans le README : même fonction qu'une IP flottante (joignable depuis l'extérieur),
 contrainte imposée par notre plage d'IP. Si une IP se libère : Cilium LB-IPAM avec une IP
@@ -574,8 +580,9 @@ namespace, un utilisateur reçoit le `403` de Kubernetes (T3, ADR 0020).
 | GET | `/pods` | Pods avec état, IP, nœud, `problem` |
 | GET/POST/DELETE | `/volumes`, `/volumes/{name}` | `{name, size}` ; PVC `local-path` créé par un `DataVolume` vide (ADR 0022), état et utilisateurs (`usedBy`) |
 | POST | `/volumes/{name}/attach`, `/detach` | `{target: {kind: vm|workload, name}, mountPath}` ; la réponse dit l'effet (`HOTPLUG`, `NEXT_START`, `ROLLOUT`, `RECREATED`) |
-| GET/POST/PUT/DELETE | `/security-groups`, `/security-groups/{name}` | CNP `sg-*` |
-| GET/POST/DELETE | `/exposures`, `/exposures/{name}` | Services NodePort |
+| GET/POST/PUT/DELETE | `/security-groups`, `/security-groups/{name}` | CNP `sg-*` : `{name, rules: [{port, protocol, source: world|namespace}]}`, cibles (`attachedTo`) |
+| POST | `/security-groups/{name}/attach`, `/detach` | `{target: {kind: vm|workload, name}}` ; la réponse dit l'effet |
+| GET/POST/DELETE | `/exposures`, `/exposures/{name}` | Services NodePort : `{name?, target, port, protocol, openPort}`, adresse externe et état du port (`open`) |
 
 Admin (`/admin/...`, rôle admin requis côté API **et** droits Kubernetes via le groupe
 `polyopenstack:admins`) :
@@ -785,3 +792,4 @@ Automatisés dans `tests/e2e/` (script bash + kubectl + curl, ou JUnit), exécut
 | 2026-12-17 | Erreurs de l'API en français avec codes stables, `?namespace=` transmis à Kubernetes pour tous, session et `PolyUser` vérifiés à chaque requête ([0020](adr/0020-api-errors-and-sessions.md)). |
 | 2026-12-17 | Limite mémoire des `virt-launcher` égale à leur demande (label de namespace), vérification préalable des VM sans le nombre de VM ([0021](adr/0021-vm-launcher-limits-and-preflight.md)). |
 | 2026-12-17 | Volumes créés par un `DataVolume` vide (hotplug), un seul utilisateur à la fois, `Recreate` pour un Deployment avec volume, pod seul recréé ([0022](adr/0022-volumes-and-attachment.md)). |
+| 2026-12-17 | Groupes de sécurité appliqués à chaud ; une exposition possède le groupe qui ouvre son port et disparaît avec sa cible ([0023](adr/0023-security-groups-and-exposures.md)). |

@@ -27,3 +27,4 @@ Format and rules: [0001](0001-record-architecture-decisions.md). New ADR: copy
 | [0020](0020-api-errors-and-sessions.md) | API errors in French with stable codes; sessions checked on every request | Accepted |
 | [0021](0021-vm-launcher-limits-and-preflight.md) | VM launcher memory limit equal to its request; VM quota pre-flight | Accepted |
 | [0022](0022-volumes-and-attachment.md) | Volumes are blank DataVolumes; hotplug, Recreate for Deployments, single pods recreated | Accepted |
+| [0023](0023-security-groups-and-exposures.md) | Security groups apply live; an exposure owns the group that opens its port | Accepted |
