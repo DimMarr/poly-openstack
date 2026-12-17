@@ -49,6 +49,9 @@ storage:             # docs/adr/0007-storage-local-path.md
   vmClass: local-path
   containerClass: local-path
 
+vms:                 # docs/adr/0012-vm-images-and-flavors.md
+  rootDiskSize: 5Gi  # clone of the image; must be at least the image's virtual size (Debian: 3 GiB)
+
 kube:
   publicUrl: ""      # API server URL written into user kubeconfigs; install.sh detects it
 
@@ -59,6 +62,6 @@ defaultQuota:
   pods: 10
   cpu: "2"
   memory: 2Gi
-  storage: 10Gi
+  storage: 12Gi      # two root disks (5Gi + 6% of CDI filesystem overhead each) and a small volume
   volumes: 5
   nodePorts: 3

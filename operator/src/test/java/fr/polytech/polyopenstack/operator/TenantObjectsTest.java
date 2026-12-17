@@ -42,7 +42,7 @@ class TenantObjectsTest {
         assertEquals(new Quantity("2"), hard.get("requests.cpu"));
         assertEquals(new Quantity("4Gi"), hard.get("requests.memory"));
         assertEquals(new Quantity("4Gi"), hard.get("limits.memory"));
-        assertEquals(new Quantity("10Gi"), hard.get("requests.storage"));
+        assertEquals(new Quantity("12Gi"), hard.get("requests.storage"));
         assertEquals(new Quantity("5"), hard.get("persistentvolumeclaims"));
         assertEquals(new Quantity("3"), hard.get("services.nodeports"));
         assertEquals(new Quantity("0"), hard.get("services.loadbalancers"));
@@ -63,6 +63,9 @@ class TenantObjectsTest {
         }
         assertEquals("baseline", objects.namespace(alice).getMetadata().getLabels()
                 .get("pod-security.kubernetes.io/enforce"));
+        // docs/adr/0021: a VM counts once in limits.memory.
+        assertEquals("1", objects.namespace(alice).getMetadata().getLabels()
+                .get("alpha.kubevirt.io/auto-memory-limits-ratio"));
         assertEquals("true", objects.baselinePolicy(alice).getMetadata().getLabels()
                 .get("polyopenstack.polytech.fr/protected"));
     }

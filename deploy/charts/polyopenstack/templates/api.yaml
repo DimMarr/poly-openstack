@@ -48,6 +48,10 @@ spec:
                 secretKeyRef: { name: polyopenstack-postgres, key: password }
             - name: POLYOPENSTACK_KUBE_PUBLIC_URL
               value: {{ required "kube.publicUrl is required (install.sh detects it)" .Values.kube.publicUrl | quote }}
+            - name: POLYOPENSTACK_VMS_STORAGE_CLASS
+              value: {{ .Values.storage.vmClass | quote }}
+            - name: POLYOPENSTACK_VMS_ROOT_DISK_SIZE
+              value: {{ .Values.vms.rootDiskSize | quote }}
           ports:
             - name: http
               containerPort: 8080

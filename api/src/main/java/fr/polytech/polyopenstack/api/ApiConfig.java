@@ -2,6 +2,7 @@ package fr.polytech.polyopenstack.api;
 
 import io.smallrye.config.ConfigMapping;
 import io.smallrye.config.WithDefault;
+import java.math.BigDecimal;
 import java.time.Duration;
 
 @ConfigMapping(prefix = "polyopenstack")
@@ -14,6 +15,34 @@ public interface ApiConfig {
     Kube kube();
 
     Maintenance maintenance();
+
+    Vms vms();
+
+    interface Vms {
+        /** StorageClass of the root disks cloned from the images (docs/adr/0007). */
+        String storageClass();
+
+        /** Size of a VM's root disk; at least the virtual size of every image. */
+        String rootDiskSize();
+
+        /** Share CDI adds to a Filesystem PVC, e.g. 0.06 (CDIConfig filesystemOverhead). */
+        BigDecimal filesystemOverhead();
+
+        /** virt-launcher memory request on top of the guest memory (docs/adr/0021). */
+        String launcherMemoryOverhead();
+
+        /** virt-launcher memory limit on top of the guest memory (docs/adr/0021). */
+        String launcherMemoryLimitOverhead();
+
+        /** Added to both for each guest vCPU. */
+        String launcherMemoryPerVcpu();
+
+        /** virt-launcher CPU request per guest vCPU. */
+        String launcherCpuPerVcpu();
+
+        /** CPU request of the launcher's console log sidecar. */
+        String launcherCpuOverhead();
+    }
 
     interface Kube {
         /** API server URL written into kubeconfig files (set by the chart). */

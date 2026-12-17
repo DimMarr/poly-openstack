@@ -79,10 +79,13 @@ public final class TenantObjects {
                 .build();
     }
 
-    // 1. Namespace: baseline PodSecurity forbids privileged pods created with kubectl.
+    // 1. Namespace: baseline PodSecurity forbids privileged pods created with kubectl. KubeVirt
+    //    gives each virt-launcher a memory limit equal to its request (default: twice), so a VM
+    //    counts once in limits.memory as in requests.memory (docs/adr/0021).
     public Namespace namespace(PolyUser user) {
         ObjectMeta meta = metadata(user, userNamespace(name(user)), null);
         meta.getLabels().put(POD_SECURITY_ENFORCE, "baseline");
+        meta.getLabels().put(AUTO_MEMORY_LIMITS_RATIO, "1");
         return new NamespaceBuilder().withMetadata(meta).build();
     }
 

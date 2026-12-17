@@ -61,7 +61,7 @@ public interface OperatorConfig {
         @WithDefault("2Gi")
         String memory();
 
-        @WithDefault("10Gi")
+        @WithDefault("12Gi")
         String storage();
 
         @WithDefault("5")
