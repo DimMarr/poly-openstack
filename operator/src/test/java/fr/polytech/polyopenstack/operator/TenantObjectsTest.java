@@ -63,6 +63,9 @@ class TenantObjectsTest {
         }
         assertEquals("baseline", objects.namespace(alice).getMetadata().getLabels()
                 .get("pod-security.kubernetes.io/enforce"));
+        // docs/adr/0021: a VM counts once in limits.memory.
+        assertEquals("1", objects.namespace(alice).getMetadata().getLabels()
+                .get("alpha.kubevirt.io/auto-memory-limits-ratio"));
         assertEquals("true", objects.baselinePolicy(alice).getMetadata().getLabels()
                 .get("polyopenstack.polytech.fr/protected"));
     }

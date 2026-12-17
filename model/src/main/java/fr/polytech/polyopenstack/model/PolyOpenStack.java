@@ -22,6 +22,18 @@ public final class PolyOpenStack {
     public static final String LABEL_WORKLOAD = GROUP + "/workload";
     public static final String LABEL_PROTECTED = GROUP + "/protected";
     public static final String LABEL_SECURITY_GROUP_PREFIX = GROUP + "/sg-";
+    /** On the cluster instancetypes offered as flavors (docs/adr/0012). */
+    public static final String LABEL_FLAVOR = GROUP + "/flavor";
+    /** On the DataSources of the image catalog (docs/adr/0012). */
+    public static final String LABEL_IMAGE = GROUP + "/image";
+    public static final String ANNOTATION_DISPLAY_NAME = GROUP + "/display-name";
+    /** Login of the image's cloud-init default user, shown to the user for SSH. */
+    public static final String ANNOTATION_DEFAULT_USER = GROUP + "/default-user";
+    /**
+     * Namespace label read by KubeVirt: ratio of the virt-launcher memory limit to its request
+     * when the namespace quota limits memory (docs/adr/0021).
+     */
+    public static final String AUTO_MEMORY_LIMITS_RATIO = "alpha.kubevirt.io/auto-memory-limits-ratio";
 
     public static final String FINALIZER_CLEANUP = GROUP + "/cleanup";
 
@@ -57,6 +69,12 @@ public final class PolyOpenStack {
     /** Kubernetes group of an account, carried by its certificate and by impersonation. */
     public static String kubernetesGroup(PolyUserSpec.Role role) {
         return role == PolyUserSpec.Role.admin ? GROUP_ADMINS : GROUP_USERS;
+    }
+
+    /** The account owning a tenant namespace, or null if it is not one. */
+    public static String namespaceOwner(String namespace) {
+        return namespace != null && namespace.startsWith(USER_NAMESPACE_PREFIX)
+                ? namespace.substring(USER_NAMESPACE_PREFIX.length()) : null;
     }
 
     public static String tenantPolicy(String username) {

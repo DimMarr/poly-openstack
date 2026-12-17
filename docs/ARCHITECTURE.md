@@ -255,7 +255,9 @@ Pour chaque `PolyUser` de `role: user` :
 
 1. **Namespace** `user-<name>`, labels :
    `polyopenstack.polytech.fr/owner=<name>`,
-   `pod-security.kubernetes.io/enforce=baseline` (interdit les pods privilégiés créés via kubectl).
+   `pod-security.kubernetes.io/enforce=baseline` (interdit les pods privilégiés créés via kubectl),
+   `alpha.kubevirt.io/auto-memory-limits-ratio=1` (limite mémoire du `virt-launcher` égale à sa
+   demande : une VM compte autant dans `limits.memory` que dans `requests.memory`, ADR 0021).
 2. **ResourceQuota** `polyopenstack-quota` depuis `spec.quota`, avec en plus
    `services.loadbalancers: 0`.
 3. **LimitRange** `polyopenstack-defaults` : requests/limits par défaut pour les conteneurs (sinon un pod
@@ -585,7 +587,7 @@ Admin (`/admin/...`, rôle admin requis côté API **et** droits Kubernetes via 
 | GET | `/admin/namespaces` | Tous les namespaces utilisateurs et leur consommation |
 | GET | `/admin/nodes` | Nœuds : capacité, allocation, pods et VM exécutés |
 | POST | `/admin/vms/{namespace}/{name}/migrate` | Crée une `VirtualMachineInstanceMigration` |
-| GET/POST/DELETE | `/admin/flavors` | Instancetypes |
+| GET/POST/DELETE | `/admin/flavors`, `/admin/flavors/{name}` | Instancetypes labellisés `polyopenstack.polytech.fr/flavor=true` (les autres ne sont ni listés ni supprimables) |
 | GET/POST | `/admin/images` | Catalogue ; import avec avancement (bonus) |
 | GET | `/admin/audit` | Journal d'audit, du plus récent au plus ancien (`?before=`, `?username=`, `?limit=`) |
 
@@ -598,7 +600,20 @@ Le contrat est publié en OpenAPI sur `/api/openapi` (et exporté par la CI).
 `DataSource` choisie (StorageClass `local-path`, `volumeMode: Filesystem`,
 `accessModes: [ReadWriteOnce]`, ADR 0007), interface réseau **pod en `masquerade`**, clé SSH via
 `cloudInitNoCloud.userData` (`ssh_authorized_keys`). Labels `workload` et `sg-*` dans
-`spec.template.metadata.labels` (propagés au pod `virt-launcher`).
+`spec.template.metadata.labels` (propagés au pod `virt-launcher`). Disque racine
+`<vm>-root` de taille fixe (config `polyopenstack.vms.root-disk-size`, 5 Gi par défaut, au moins
+la taille virtuelle de chaque image), supprimé avec la VM ; volumes demandés à la création
+attachés comme disques `vol-<pvc>`. La clé SSH (format OpenSSH vérifié) est écrite comme chaîne
+JSON dans le `cloud-config` : son commentaire ne peut pas injecter d'autre directive.
+Start / stop / restart passent par les subresources `subresources.kubevirt.io` en impersonation ;
+un état incompatible (déjà arrêtée…) renvoie `409 INVALID_STATE`.
+
+**Vérification préalable d'une VM** (ADR 0011, 0021) : un pod, `requests.cpu` = vCPU × 100m,
+`requests.memory` et `limits.memory` = mémoire invitée + 265 Mi, un PVC et la taille du disque
+racine en `requests.storage`. Le nombre de VM n'est pas vérifié par l'API : Kubernetes refuse la
+`VirtualMachine` de façon synchrone (T5). Le champ `problem` d'une VM vient de sa condition
+`Failure`, sinon du dernier événement `Warning` de la VM, de sa VMI ou de son disque racine, tant
+qu'elle n'est pas dans l'état demandé ; un refus de quota y est traduit en message français.
 
 **Volumes** : PVC `local-path` RWO (VM et conteneurs). Attacher à une VM :
 hotplug (`addvolume`, feature gate `HotplugVolumes`) ; à un Deployment : patch du template
@@ -750,3 +765,4 @@ Automatisés dans `tests/e2e/` (script bash + kubectl + curl, ou JUnit), exécut
 | 2026-12-15 | Contrôleur : server-side apply, réparation des dérives toutes les 10 min, nom de compte sans `-` final, CRD réappliquée par `install.sh` à chaque exécution (§ 7.1, 8.3, 12.2). |
 | 2026-12-17 | `install.sh` : Helm n'installe plus les CRD (`--skip-crds`), le script les applique lui-même (§ 12.2). |
 | 2026-12-17 | Erreurs de l'API en français avec codes stables, `?namespace=` transmis à Kubernetes pour tous, session et `PolyUser` vérifiés à chaque requête ([0020](adr/0020-api-errors-and-sessions.md)). |
+| 2026-12-17 | Limite mémoire des `virt-launcher` égale à leur demande (label de namespace), vérification préalable des VM sans le nombre de VM ([0021](adr/0021-vm-launcher-limits-and-preflight.md)). |

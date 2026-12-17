@@ -124,3 +124,29 @@ api_create_user() {
   [ "$st" = 201 ] || { echo "create $1: HTTP $st $(body)" >&2; return 1; }
   wait_ready "$1"
 }
+
+# --- VMs (M4)
+
+# wait_vm <session> <vm> <jq condition> [timeout s] [query]: polls GET /vms/<vm> until the condition
+# holds on its JSON; prints the last body on timeout.
+wait_vm() {
+  s="$1"; v="$2"; c="$3"; t="${4:-600}"; q="${5:-}"; end=$(( $(date +%s) + t ))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    if [ "$(api "$s" GET "/vms/$v$q")" = 200 ] && [ "$(jq -r "$c" "$E2E_TMP/body")" = true ]; then return 0; fi
+    sleep 5
+  done
+  echo "  timeout waiting for $v: $c — $(head -c 400 "$E2E_TMP/body")" >&2; return 1
+}
+
+# wait_vm_gone <session> <vm> [timeout s]
+wait_vm_gone() {
+  end=$(( $(date +%s) + ${3:-180} ))
+  while [ "$(date +%s)" -lt "$end" ]; do [ "$(api "$1" GET "/vms/$2")" = 404 ] && return 0; sleep 3; done
+  return 1
+}
+
+# vm_body <name> <image> <flavor> <public key file>
+vm_body() {
+  jq -nc --arg n "$1" --arg i "$2" --arg f "$3" --arg k "$(cat "$4")" \
+    '{name: $n, image: $i, flavor: $f, sshPublicKey: $k}'
+}
