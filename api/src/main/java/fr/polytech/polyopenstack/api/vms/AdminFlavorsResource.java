@@ -4,6 +4,7 @@ import fr.polytech.polyopenstack.api.audit.Audit;
 import fr.polytech.polyopenstack.api.error.ApiException;
 import fr.polytech.polyopenstack.api.error.QuotaErrors;
 import fr.polytech.polyopenstack.api.kube.CurrentUser;
+import fr.polytech.polyopenstack.api.resources.Names;
 import fr.polytech.polyopenstack.api.vms.VmDtos.Flavor;
 import fr.polytech.polyopenstack.model.PolyOpenStack;
 import io.fabric8.kubernetes.api.model.IntOrString;
@@ -97,7 +98,7 @@ public class AdminFlavorsResource {
     @APIResponse(responseCode = "204", description = "Deleted")
     public Response delete(@PathParam("name") String name) {
         KubernetesClient kube = current.kube();
-        VirtualMachineClusterInstancetype flavor = VmsResource.OBJECT_NAME.matcher(name).matches()
+        VirtualMachineClusterInstancetype flavor = Names.OBJECT_NAME.matcher(name).matches()
                 ? kube.resources(VirtualMachineClusterInstancetype.class).withName(name).get() : null;
         if (flavor == null || flavor.getMetadata().getLabels() == null
                 || !"true".equals(flavor.getMetadata().getLabels().get(PolyOpenStack.LABEL_FLAVOR))) {
@@ -112,7 +113,7 @@ public class AdminFlavorsResource {
             throw ApiException.invalid("Corps de requête manquant.");
         }
         Map<String, Object> fields = new LinkedHashMap<>();
-        if (body.name() == null || !VmsResource.REFERENCE.matcher(body.name()).matches()) {
+        if (body.name() == null || !Names.REFERENCE.matcher(body.name()).matches()) {
             fields.put("name", "Nom invalide : minuscules, chiffres et tirets.");
         }
         if (body.cpu() == null || body.cpu() < 1 || body.cpu() > MAX_CPU) {

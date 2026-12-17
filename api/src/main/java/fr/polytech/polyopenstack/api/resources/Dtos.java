@@ -60,7 +60,18 @@ public final class Dtos {
     public record PodView(String name, String namespace, String phase, String ready, int restarts,
             String ip, String node,
             @Schema(description = "VM or Deployment the pod belongs to (label workload)") String workload,
+            @Schema(description = "Why the pod does not run, e.g. its image cannot be pulled") Problem problem,
             String createdAt) {
+
+        /** Waiting reasons that will not go away by themselves, with the message shown to the user. */
+        private static final Map<String, String> WAITING = Map.of(
+                "ErrImagePull", "L'image du conteneur est introuvable ou inaccessible.",
+                "ImagePullBackOff", "L'image du conteneur est introuvable ou inaccessible.",
+                "InvalidImageName", "Le nom de l'image est invalide.",
+                "CrashLoopBackOff", "Le conteneur s'arrête en boucle",
+                "CreateContainerConfigError", "La configuration du conteneur est invalide.",
+                "CreateContainerError", "Le conteneur ne peut pas être créé.",
+                "RunContainerError", "Le conteneur ne peut pas démarrer.");
 
         public static PodView of(Pod pod) {
             List<ContainerStatus> statuses = pod.getStatus() != null && pod.getStatus().getContainerStatuses() != null
@@ -75,8 +86,31 @@ public final class Dtos {
                     ready + "/" + containers, restarts,
                     pod.getStatus() == null ? null : pod.getStatus().getPodIP(),
                     pod.getSpec() == null ? null : pod.getSpec().getNodeName(),
-                    labels.get(PolyOpenStack.LABEL_WORKLOAD),
+                    labels.get(PolyOpenStack.LABEL_WORKLOAD), problem(pod, statuses),
                     pod.getMetadata().getCreationTimestamp());
+        }
+
+        private static Problem problem(Pod pod, List<ContainerStatus> statuses) {
+            for (ContainerStatus s : statuses) {
+                var waiting = s.getState() == null ? null : s.getState().getWaiting();
+                String message = waiting == null || waiting.getReason() == null ? null : WAITING.get(waiting.getReason());
+                if (message == null) {
+                    continue;
+                }
+                if ("CrashLoopBackOff".equals(waiting.getReason())) {
+                    var last = s.getLastState() == null ? null : s.getLastState().getTerminated();
+                    message += last == null ? "." : " (code de sortie " + last.getExitCode() + ").";
+                }
+                return new Problem(waiting.getReason(), message);
+            }
+            if (pod.getStatus() != null && pod.getStatus().getConditions() != null) {
+                for (var c : pod.getStatus().getConditions()) {
+                    if ("PodScheduled".equals(c.getType()) && "False".equals(c.getStatus())) {
+                        return new Problem(c.getReason(), "Aucun nœud ne peut accueillir le pod : " + c.getMessage());
+                    }
+                }
+            }
+            return null;
         }
     }
 
