@@ -1,6 +1,7 @@
 # Cluster credentials: never commit (admin kubeconfig, talosconfig)
 /config/
 *.kubeconfig
+/kubeconfig
 talosconfig
 
 # Java / Maven

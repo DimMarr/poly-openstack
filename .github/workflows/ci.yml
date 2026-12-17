@@ -28,6 +28,11 @@ jobs:
       # fabric8 mock Kubernetes server: no cluster needed.
       - name: Build and test
         run: ./mvnw -B verify
+      - name: OpenAPI document of the API
+        uses: actions/upload-artifact@v4
+        with:
+          name: openapi
+          path: api/target/openapi/
       - name: Check the chart's CRD matches the generated one
         run: |
           generated=operator/target/kubernetes/polyusers.polyopenstack.polytech.fr-v1.yml

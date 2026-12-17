@@ -399,12 +399,18 @@ Kubernetes).
 
 ### 9.4 Connexion à la console
 
-- `POST /api/auth/login` `{username, password}` → vérifie le hash (Argon2id ou bcrypt) dans
+- `POST /api/v1/auth/login` `{username, password}` → vérifie le hash **Argon2id** dans
   PostgreSQL **et** que le `PolyUser` existe et n'est pas `suspended` (la source de vérité reste
-  Kubernetes).
-- Réponse : JWT (smallrye-jwt) dans un cookie `HttpOnly; Secure; SameSite=Strict`, durée 8 h,
-  claims `sub=<name>`, `role`, `jti`.
+  Kubernetes). Un mot de passe dont le `PolyUser` n'existe plus est mis en tombe (ADR 0003).
+- Réponse : JWT (smallrye-jwt) dans le cookie `polyopenstack_session`
+  `HttpOnly; Secure; SameSite=Strict; Path=/`, durée 8 h, claims `sub=<name>`, `role`, `jti`.
 - Table `sessions(jti, username, expires_at, revoked)` : permet la déconnexion et la révocation.
+- **À chaque requête** (ADR 0020) : le `jti` doit être une session active, et le `PolyUser` exister,
+  ne pas être suspendu ni en suppression, et avoir encore le rôle du jeton. Le rôle utilisé est
+  celui du `PolyUser`. Changement de mot de passe, suspension ou changement de rôle par l'admin
+  révoquent toutes les sessions du compte.
+- Limitation : 5 échecs de connexion d'un compte en 15 min (comptés dans `audit_log`, donc
+  partagés par les réplicas) → `429 TOO_MANY_ATTEMPTS`.
 - La clé de signature JWT est un Secret Kubernetes partagé par les réplicas (créé par
   l'installation s'il n'existe pas).
 
@@ -498,7 +504,9 @@ SAN = IP du nœud), remplaçable.
 - Préfixe `/api/v1`. JSON. OpenAPI publiée (`smallrye-openapi`).
 - **Aucune lecture depuis un cache** pour répondre à une requête : chaque `GET` interroge l'API
   Kubernetes avec le client impersoné (R15, R16).
-- **Aucune donnée métier en base.** PostgreSQL : `credentials`, `sessions`, `audit_log` seulement.
+- **Aucune donnée métier en base.** PostgreSQL : `credentials`, `sessions`, `audit_log` seulement,
+  en JDBC direct (pas d'ORM). Tâche périodique (verrou consultatif PostgreSQL : un seul réplica à
+  la fois) : compte admin initial, mots de passe orphelins, sessions expirées.
 - Toute action d'écriture ajoute une ligne `audit_log(ts, username, action, target, result)`.
 - Client Kubernetes : `quarkus-kubernetes-client` (fabric8). Un client par requête construit avec
   `withImpersonateUsername` / `withImpersonateGroups`. Modèles KubeVirt, CDI et Cilium : classes
@@ -516,7 +524,11 @@ SAN = IP du nœud), remplaçable.
 | `409` AlreadyExists | `409` `ALREADY_EXISTS` | — |
 | `422` Invalid | `400` `INVALID` | détail des champs |
 
-Format : `{ "code": "...", "message": "...", "details": {...} }`.
+Format : `{ "code": "...", "message": "...", "details": {...} }` (ADR 0020). `code` est stable,
+`message` est en **français** et affiché tel quel. Quand Kubernetes a refusé,
+`details.source = "kubernetes"` et `details.kubernetesMessage` porte son message ; un dépassement
+de quota liste `details.resources[]` (`resource`, `label`, `requested`, `used`, `limit`), avec
+`source` `kubernetes` ou `preflight`.
 
 Ce tableau ne couvre que les refus **synchrones**. Les refus de quota sur les pods `virt-launcher`,
 les pods d'un Deployment et les pods CDI sont **asynchrones** (la VM ou le Deployment est créé,
@@ -539,7 +551,9 @@ champ `problem` dans les DTO de VM et de charges, alimenté par les conditions e
 ### 11.4 Endpoints
 
 Utilisateur (namespace implicite = celui de l'utilisateur connecté ; un admin peut passer
-`?namespace=`).
+`?namespace=`, et doit le faire sur les routes namespacées puisqu'il n'a pas de namespace). Le
+paramètre est transmis à Kubernetes pour **tout** compte, sans contrôle par l'API : hors de son
+namespace, un utilisateur reçoit le `403` de Kubernetes (T3, ADR 0020).
 
 | Méthode | Chemin | Action |
 |---------|--------|--------|
@@ -573,6 +587,9 @@ Admin (`/admin/...`, rôle admin requis côté API **et** droits Kubernetes via 
 | POST | `/admin/vms/{namespace}/{name}/migrate` | Crée une `VirtualMachineInstanceMigration` |
 | GET/POST/DELETE | `/admin/flavors` | Instancetypes |
 | GET/POST | `/admin/images` | Catalogue ; import avec avancement (bonus) |
+| GET | `/admin/audit` | Journal d'audit, du plus récent au plus ancien (`?before=`, `?username=`, `?limit=`) |
+
+Le contrat est publié en OpenAPI sur `/api/openapi` (et exporté par la CI).
 
 ### 11.5 Détails de mise en œuvre
 
@@ -703,7 +720,7 @@ Automatisés dans `tests/e2e/` (script bash + kubectl + curl, ou JUnit), exécut
 | Clonage d'image entre namespaces | **Découvert** (#3) : droits du ServiceAccount `default` du tenant (ADR 0018) |
 | Budget mémoire | **Mesuré** (#6) : ≈ 3,6 GiB pour les tenants, surcoût de 265 Mi par VM (ADR 0011, 0015) ; à remesurer avec Poly-OpenStack installé (T13) |
 | URL publique de l'API Kubernetes pour les kubeconfig | `https://162.38.112.223:6443` (détectée par `install.sh`) |
-| Langue de la console (FR ou EN) | Décision d'équipe |
+| Langue de la console (FR ou EN) | Messages de l'API en français, codes stables (ADR 0020) ; console : #63 |
 
 ---
 
@@ -731,3 +748,5 @@ Automatisés dans `tests/e2e/` (script bash + kubectl + curl, ou JUnit), exécut
 | 2026-12-14 | Clonage des images autorisé pour le ServiceAccount `default` de chaque tenant ([0018](adr/0018-image-clone-authorization.md)). |
 | 2026-12-15 | La politique de base des tenants admet les pods CDI (`polyopenstack-images`, `cdi`) ([0019](adr/0019-baseline-admits-cdi.md)). |
 | 2026-12-15 | Contrôleur : server-side apply, réparation des dérives toutes les 10 min, nom de compte sans `-` final, CRD réappliquée par `install.sh` à chaque exécution (§ 7.1, 8.3, 12.2). |
+| 2026-12-17 | `install.sh` : Helm n'installe plus les CRD (`--skip-crds`), le script les applique lui-même (§ 12.2). |
+| 2026-12-17 | Erreurs de l'API en français avec codes stables, `?namespace=` transmis à Kubernetes pour tous, session et `PolyUser` vérifiés à chaque requête ([0020](adr/0020-api-errors-and-sessions.md)). |

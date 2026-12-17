@@ -233,12 +233,14 @@ install_polyopenstack() {
       *) set -- --set image.tag="${POLYOPENSTACK_VERSION#v}" ;;
     esac
   fi
-  # Helm installs the CRDs of crds/ once and never upgrades them: apply them on every run.
+  # Helm installs the CRDs of crds/ once and never upgrades them: apply them on every run, and
+  # keep Helm away from them (Helm 4 applies crds/ server-side and conflicts with this apply).
   case "$POLYOPENSTACK_CHART" in
     oci://*) helm show crds "$POLYOPENSTACK_CHART" --version "${POLYOPENSTACK_VERSION#v}" ;;
     *) helm show crds "$POLYOPENSTACK_CHART" ;;
   esac | kubectl apply --server-side --force-conflicts --field-manager=polyopenstack-install -f - >/dev/null
   helm upgrade --install polyopenstack "$POLYOPENSTACK_CHART" "$@" \
+    --skip-crds \
     --namespace "$NS" \
     --set image.owner="$POLYOPENSTACK_OWNER" \
     --set imagesNamespace="$IMAGES_NS" \
