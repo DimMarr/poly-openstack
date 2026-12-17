@@ -198,3 +198,35 @@ wait_for() {
 }
 # becomes <description> <wait_for args...>
 becomes() { d="$1"; shift; if wait_for "$@"; then ok "$d"; else ko "$d"; fi; }
+
+# --- Network (M6)
+
+# probe_pod <namespace>: pod e2e-probe (busybox), created as cluster admin. probe runs commands in it.
+probe_pod() {
+  kubectl -n "$1" run e2e-probe --image=docker.io/library/busybox:1.37 --restart=Never --command -- sleep 3600 >/dev/null
+  kubectl -n "$1" wait pod/e2e-probe --for=condition=Ready --timeout=120s >/dev/null
+}
+# http_from <namespace> <host:port>, ssh_banner_from <namespace> <host> <port>: succeed if the server answers.
+http_from() { kubectl -n "$1" exec e2e-probe -- wget -qO /dev/null -T 4 "http://$2/"; }
+ssh_banner_from() { kubectl -n "$1" exec e2e-probe -- sh -c "nc -w 4 $2 $3 </dev/null | head -n 1 | grep -q ^SSH-"; }
+
+# reaches <description> <command...>: succeeds within 60 s (a policy or a NodePort takes a few seconds).
+reaches() {
+  d="$1"; shift; end=$(( $(date +%s) + 60 ))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    if "$@" >/dev/null 2>&1; then ok "$d"; return; fi
+    sleep 2
+  done
+  ko "$d: no answer"
+}
+# blocked <description> <command...>: fails twice in a row within 30 s, so that the policy has time to apply.
+# Only meaningful next to a check that the same probe reaches the same server from somewhere else.
+blocked() {
+  d="$1"; shift; end=$(( $(date +%s) + 30 )); failures=0
+  while [ "$(date +%s)" -lt "$end" ]; do
+    if "$@" >/dev/null 2>&1; then failures=0; else failures=$((failures + 1)); fi
+    if [ "$failures" -eq 2 ]; then ok "$d"; return; fi
+    sleep 2
+  done
+  ko "$d: it answers"
+}
