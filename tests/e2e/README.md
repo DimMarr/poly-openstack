@@ -8,13 +8,23 @@ them at the end.
 |------|-------------|-------|
 | T1 | R1, R2, R7 | account materialisation, CRD validation, quota change, suspension, admin account, deletion without leftovers |
 | T2–T4 | R4, R5 | T4 also: allow-all CNP written by alice must not open bob ([ADR 0009](../../docs/adr/0009-network-isolation.md)) |
-| T5 | R3, R6 | synchronous (VM count) and pre-flight (memory) paths ([ADR 0011](../../docs/adr/0011-quotas-and-clear-errors.md)) |
+| T3 | R4 | through the API: the 403 must come from Kubernetes (`details.source`) and name alice; impersonation headers sent by the client are ignored ([ADR 0020](../../docs/adr/0020-api-errors-and-sessions.md)) |
+| T5 | R3, R6 | synchronous (VM count) and pre-flight (memory) paths ([ADR 0011](../../docs/adr/0011-quotas-and-clear-errors.md)); needs `POST /vms` (M4) |
+| T12 | R16 | both API replicas answer the same session with the same list; an API pod deleted during use costs no request |
 | T11 | R13 | single node: asserts the clear refusal; multi-node: asserts the migration ([ADR 0015](../../docs/adr/0015-single-node-cluster.md)) |
 
-Tests source `lib.sh` (account creation, kubeconfig extraction, assertions); they need the
-controller of the same version as the chart.
+Tests source `lib.sh` (account creation, kubeconfig extraction, API calls, assertions); they need
+the controller and API of the same version as the chart. API tests reach the console's NodePort
+(`https://<node>:30443/api/v1`) and log in as `admin` with the bootstrap password; set
+`POLYOPENSTACK_API` (e.g. `http://localhost:8080/api/v1` for `./mvnw quarkus:dev -pl api`) and
+`POLYOPENSTACK_ADMIN_PASSWORD` to target another API. Accounts created through the API get a
+random suffix: the API reserves a deleted name for 90 days.
 
 Platform checks, not numbered tests:
+
+- `api-accounts.sh`: accounts through the API (initial admin, sessions and revocation, creation,
+  quota change, suspension, password change, kubeconfig download used with kubectl, deletion and
+  90-day name reservation, account deleted with kubectl, audit log).
 
 - `rbac-admission.sh`: the chart's ClusterRoles match section 9.2 (`kubectl auth can-i` as a
   user bound like the controller binds them) and the ValidatingAdmissionPolicies refuse

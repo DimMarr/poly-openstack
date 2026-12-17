@@ -64,3 +64,63 @@ finish() {
   echo "passed=$passed failed=$failed"
   [ "$failed" -eq 0 ]
 }
+
+# --- Poly-OpenStack API (M3). POLYOPENSTACK_API overrides the base URL, e.g.
+# http://localhost:8080/api/v1 for an API started with `./mvnw quarkus:dev -pl api`.
+# POLYOPENSTACK_ADMIN_PASSWORD overrides the bootstrap password read from the cluster.
+API="${POLYOPENSTACK_API:-}"
+if [ -z "$API" ]; then
+  node_ip="$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
+  API="https://$node_ip:30443/api/v1"
+fi
+COOKIE=polyopenstack_session
+# Account names created through the API are unique per run: the API reserves a deleted name for
+# 90 days (docs/adr/0006), so a fixed name could not be reused by the next run.
+# shellcheck disable=SC2034 # used by the test scripts
+RUN_ID="$(od -An -N2 -tu2 /dev/urandom | tr -d ' ')"
+
+# api <session> <METHOD> <path> [JSON body] [extra header]: prints the HTTP status; the body is in
+# $E2E_TMP/body. <session> names a cookie jar (one per account), "-" for none.
+api() {
+  s="$1"; m="$2"; p="$3"; d="${4:-}"; h="${5:-X-E2E: 1}"
+  if [ "$s" = - ]; then jar=/dev/null; else jar="$E2E_TMP/$s.jar"; fi
+  if [ -n "$d" ]; then
+    curl -sk -o "$E2E_TMP/body" -w '%{http_code}' -b "$jar" -c "$jar" -X "$m" -H "$h" \
+      -H 'Content-Type: application/json' --data "$d" "$API$p"
+  else
+    curl -sk -o "$E2E_TMP/body" -w '%{http_code}' -b "$jar" -c "$jar" -X "$m" -H "$h" "$API$p"
+  fi
+}
+# body [jq filter]: the last response body, or one of its fields.
+# shellcheck disable=SC2120 # the test scripts pass a filter
+body() { if [ $# -eq 0 ]; then cat "$E2E_TMP/body"; else jq -r "$1" "$E2E_TMP/body"; fi; }
+# status_is <description> <expected status> <api args...>
+status_is() {
+  d="$1"; e="$2"; shift 2
+  st="$(api "$@")"
+  if [ "$st" = "$e" ]; then ok "$d"; else ko "$d: HTTP $st $(head -c 300 "$E2E_TMP/body")"; fi
+}
+# session_token <session>: the JWT of a session, to call one replica directly (plain HTTP).
+session_token() { awk -v c="$COOKIE" '$6 == c { print $7 }' "$E2E_TMP/$1.jar"; }
+
+admin_password() {
+  if [ -n "${POLYOPENSTACK_ADMIN_PASSWORD:-}" ]; then echo "$POLYOPENSTACK_ADMIN_PASSWORD"; return; fi
+  kubectl -n "$SYSTEM_NS" get secret polyopenstack-bootstrap -o jsonpath='{.data.password}' | base64 -d
+}
+
+# api_login <session> <name> <password>
+api_login() {
+  rm -f "$E2E_TMP/$1.jar"
+  st="$(api "$1" POST /auth/login "$(jq -nc --arg u "$2" --arg p "$3" '{username: $u, password: $p}')")"
+  [ "$st" = 200 ] || { echo "login $2: HTTP $st $(body)" >&2; return 1; }
+}
+
+# api_create_user <name> <role> [quota JSON]: creates the account as admin (session "admin"),
+# password "e2e-password-<name>", and waits until the controller made it Ready.
+api_create_user() {
+  E2E_USERS="$E2E_USERS $1"
+  st="$(api admin POST /admin/users "$(jq -nc --arg n "$1" --arg r "$2" --argjson q "${3:-null}" \
+    '{name: $n, role: $r, displayName: ("E2E " + $n), password: ("e2e-password-" + $n), quota: $q}')")"
+  [ "$st" = 201 ] || { echo "create $1: HTTP $st $(body)" >&2; return 1; }
+  wait_ready "$1"
+}
