@@ -5,6 +5,7 @@ import fr.polytech.polyopenstack.api.audit.Audit;
 import fr.polytech.polyopenstack.api.error.ApiException;
 import fr.polytech.polyopenstack.api.kube.CurrentUser;
 import fr.polytech.polyopenstack.api.kube.QuotaPreflight;
+import fr.polytech.polyopenstack.api.network.SecurityGroups;
 import fr.polytech.polyopenstack.api.resources.Amounts;
 import fr.polytech.polyopenstack.api.resources.Exposed;
 import fr.polytech.polyopenstack.api.resources.Names;
@@ -66,7 +67,7 @@ public class VmsResource {
             @Schema(description = "Flavor name, from GET /flavors") String flavor,
             @Schema(description = "OpenSSH public key, added to the image's default user") String sshPublicKey,
             @Schema(description = "Existing volumes (PVC) to attach as extra disks") List<String> volumes,
-            @Schema(description = "Security groups to attach (label sg-<name>)") List<String> securityGroups) {
+            @Schema(description = "Existing security groups to attach") List<String> securityGroups) {
     }
 
     @Inject
@@ -128,6 +129,7 @@ public class VmsResource {
         requireFreeRootDisk(kube, ns, body.name());
         Volumes.requireFree(kube, ns, Names.distinct(body.volumes()));
         Workloads.requireFreeName(kube, ns, body.name());
+        SecurityGroups.requireAttachable(kube, ns, Names.distinct(body.securityGroups()));
 
         QuotaPreflight.check(kube, ns, request(VmDtos.Flavor.of(flavor)));
         VirtualMachine created = kube.resources(VirtualMachine.class).inNamespace(ns)
@@ -171,7 +173,7 @@ public class VmsResource {
     @Path("/{name}")
     @Audit("vm.delete")
     @Operation(summary = "Delete a VM and its root disk",
-            description = "Attached volumes are kept.")
+            description = "Its exposures go with it. Attached volumes are kept.")
     @APIResponse(responseCode = "204", description = "Deleted")
     public Response delete(@PathParam("name") String name, @QueryParam("namespace") String namespace) {
         String ns = current.namespace(namespace);

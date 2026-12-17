@@ -3,6 +3,7 @@ package fr.polytech.polyopenstack.api.volumes;
 import fr.polytech.polyopenstack.api.ApiConfig;
 import fr.polytech.polyopenstack.api.error.ApiException;
 import fr.polytech.polyopenstack.api.kube.QuotaPreflight;
+import fr.polytech.polyopenstack.api.vms.VmDtos;
 import fr.polytech.polyopenstack.api.vms.VmsResource;
 import fr.polytech.polyopenstack.api.volumes.VolumeDtos.AttachmentView;
 import fr.polytech.polyopenstack.api.volumes.VolumeDtos.Effect;
@@ -110,7 +111,7 @@ final class VmDisks {
     }
 
     private static boolean running(KubernetesClient kube, String ns, String vm) {
-        return kube.resources(VirtualMachineInstance.class).inNamespace(ns).withName(vm).get() != null;
+        return VmDtos.running(kube.resources(VirtualMachineInstance.class).inNamespace(ns).withName(vm).get());
     }
 
     private static void requireStopped(boolean running, String message) {

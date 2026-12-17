@@ -18,6 +18,7 @@ import io.kubevirt.v1.virtualmachinestatus.Conditions;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -36,6 +37,7 @@ public final class VmDtos {
             "ErrImagePull", "ImagePullBackOff", "ErrorPvcNotFound", "ErrorDataVolumeNotFound", "DataVolumeError",
             "Unknown");
     private static final Set<String> SETTLED_STATES = Set.of("Running", "Stopped", "Stopping", "Terminating");
+    private static final Set<String> FINAL_PHASES = Set.of("Succeeded", "Failed");
     private static final Set<String> VM_KINDS = Set.of("VirtualMachine", "VirtualMachineInstance");
     private static final Set<String> DISK_KINDS = Set.of("DataVolume", "PersistentVolumeClaim");
 
@@ -143,16 +145,11 @@ public final class VmDtos {
                     .filter(v -> v.getPersistentVolumeClaim() != null)
                     .forEach(v -> volumes.add(v.getPersistentVolumeClaim().getClaimName()));
         }
-        if (template != null && template.getMetadata() != null
-                && template.getMetadata().getAdditionalProperties() != null
-                && template.getMetadata().getAdditionalProperties().get("labels") instanceof Map<?, ?> labels) {
-            labels.forEach((k, v) -> {
-                if (k instanceof String key && key.startsWith(PolyOpenStack.LABEL_SECURITY_GROUP_PREFIX)
-                        && "true".equals(v)) {
-                    groups.add(key.substring(PolyOpenStack.LABEL_SECURITY_GROUP_PREFIX.length()));
-                }
-            });
-        }
+        templateLabels(vm).forEach((key, v) -> {
+            if (key.startsWith(PolyOpenStack.LABEL_SECURITY_GROUP_PREFIX) && "true".equals(v)) {
+                groups.add(key.substring(PolyOpenStack.LABEL_SECURITY_GROUP_PREFIX.length()));
+            }
+        });
         groups.sort(null);
 
         return new VmView(name, namespace, printable, status != null && Boolean.TRUE.equals(status.getReady()),
@@ -225,6 +222,25 @@ public final class VmDtos {
         return vm.getStatus().getConditions().stream()
                 .filter(c -> "Failure".equals(c.getType()) && "True".equals(c.getStatus()))
                 .findFirst();
+    }
+
+    /**
+     * Whether a VM runs, given its instance or null. A finished instance outlives the stop for a
+     * moment, while the VM is already Stopped.
+     */
+    public static boolean running(VirtualMachineInstance vmi) {
+        return vmi != null && (vmi.getStatus() == null || !FINAL_PHASES.contains(String.valueOf(vmi.getStatus().getPhase())));
+    }
+
+    /** Labels the VM gives its pod. */
+    public static Map<String, String> templateLabels(VirtualMachine vm) {
+        var template = vm.getSpec() == null ? null : vm.getSpec().getTemplate();
+        Map<String, String> result = new LinkedHashMap<>();
+        if (template != null && template.getMetadata() != null && template.getMetadata().getAdditionalProperties() != null
+                && template.getMetadata().getAdditionalProperties().get("labels") instanceof Map<?, ?> labels) {
+            labels.forEach((k, v) -> result.put(String.valueOf(k), v == null ? null : v.toString()));
+        }
+        return result;
     }
 
     /** PVCs a VM uses, its DataVolumes included (a DataVolume and its PVC share their name). */

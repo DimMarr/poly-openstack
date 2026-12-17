@@ -79,6 +79,7 @@ class WorkloadsTest {
         String alice = user("wl-alice");
         String ns = "user-wl-alice";
         claim(ns, "site", true);
+        NetworkTest.group(alice, "http", 80).statusCode(201);
         drain();
         post(alice, "/workloads", Map.of("name", "web", "kind", "Deployment", "image", IMAGE, "replicas", 2,
                 "env", Map.of("MODE", "prod"), "ports", List.of(Map.of("port", 80)), "cpu", "1", "memory", "64Mi",
@@ -306,7 +307,13 @@ class WorkloadsTest {
         claim(ns, "plain", false);
         claim(ns, "box-root", true);
         vm(ns, "box", List.of(Map.of("name", "root", "dataVolume", Map.of("name", "box-root"))));
+        // Just stopped: the finished instance is still there.
+        client.resource(client.getKubernetesSerialization().convertValue(Map.of(
+                "apiVersion", "kubevirt.io/v1", "kind", "VirtualMachineInstance",
+                "metadata", Map.of("name", "box", "namespace", ns), "spec", Map.of(),
+                "status", Map.of("phase", "Succeeded")), VirtualMachineInstance.class)).create();
         post(hal, "/volumes/plain/attach", target("vm", "box")).statusCode(200).body("effect", equalTo("NEXT_START"));
+        client.resources(VirtualMachineInstance.class).inNamespace(ns).withName("box").delete();
         var spec = vmSpec(ns);
         assertEquals("plain", spec.getVolumes().get(1).getPersistentVolumeClaim().getClaimName());
         assertEquals("vol-plain", spec.getDomain().getDevices().getDisks().get(1).getName());

@@ -57,7 +57,7 @@ public final class Workloads {
     }
 
     /** A pod nothing manages: not a Deployment's, a VM's nor a CDI pod. */
-    static boolean single(Pod pod) {
+    public static boolean single(Pod pod) {
         return pod.getMetadata().getOwnerReferences() == null || pod.getMetadata().getOwnerReferences().isEmpty();
     }
 
