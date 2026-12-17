@@ -97,7 +97,7 @@ public class AdminFlavorsResource {
     @APIResponse(responseCode = "204", description = "Deleted")
     public Response delete(@PathParam("name") String name) {
         KubernetesClient kube = current.kube();
-        VirtualMachineClusterInstancetype flavor = VmsResource.FLAVOR_REFERENCE.matcher(name).matches()
+        VirtualMachineClusterInstancetype flavor = VmsResource.OBJECT_NAME.matcher(name).matches()
                 ? kube.resources(VirtualMachineClusterInstancetype.class).withName(name).get() : null;
         if (flavor == null || flavor.getMetadata().getLabels() == null
                 || !"true".equals(flavor.getMetadata().getLabels().get(PolyOpenStack.LABEL_FLAVOR))) {

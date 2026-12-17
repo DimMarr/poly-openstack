@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * The {@code VirtualMachine} the API creates (docs/ARCHITECTURE.md section 11.5): flavor as a
@@ -75,10 +76,22 @@ final class VmSpecs {
                                 "spec", Map.of(
                                         "domain", Map.of("devices", Map.of(
                                                 "disks", disks,
-                                                "interfaces", List.of(Map.of("name", "default", "masquerade", Map.of())))),
+                                                "interfaces", List.of(Map.of("name", "default", "masquerade", Map.of(),
+                                                        "macAddress", macAddress())))),
                                         "networks", List.of(Map.of("name", "default", "pod", Map.of())),
                                         "volumes", podVolumes))));
         return kube.getKubernetesSerialization().convertValue(vm, VirtualMachine.class);
+    }
+
+    /**
+     * A random locally administered unicast MAC, kept in the VM for its whole life. Without it
+     * KubeVirt generates one at each start, while cloud-init pins Debian's netplan to the first:
+     * the guest would have no network after a restart.
+     */
+    static String macAddress() {
+        byte[] b = new byte[5];
+        ThreadLocalRandom.current().nextBytes(b);
+        return String.format("02:%02x:%02x:%02x:%02x:%02x", b[0], b[1], b[2], b[3], b[4]);
     }
 
     /**

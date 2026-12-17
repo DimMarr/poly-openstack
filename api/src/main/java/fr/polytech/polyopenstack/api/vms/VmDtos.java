@@ -16,6 +16,8 @@ import io.kubevirt.v1.virtualmachineinstancestatus.Interfaces;
 import io.kubevirt.v1.virtualmachinespec.DataVolumeTemplates;
 import io.kubevirt.v1.virtualmachinestatus.Conditions;
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -35,7 +37,9 @@ public final class VmDtos {
     private static final Set<String> ERROR_STATES = Set.of("CrashLoopBackOff", "ErrorUnschedulable",
             "ErrImagePull", "ImagePullBackOff", "ErrorPvcNotFound", "ErrorDataVolumeNotFound", "DataVolumeError",
             "Unknown");
-    private static final Set<String> SETTLED_STATES = Set.of("Running", "Stopped");
+    private static final Set<String> SETTLED_STATES = Set.of("Running", "Stopped", "Stopping", "Terminating");
+    private static final Set<String> VM_KINDS = Set.of("VirtualMachine", "VirtualMachineInstance");
+    private static final Set<String> DISK_KINDS = Set.of("DataVolume", "PersistentVolumeClaim");
 
     private VmDtos() {
     }
@@ -186,11 +190,11 @@ public final class VmDtos {
 
     /**
      * Why the VM is not running as asked (docs/adr/0011): a failure condition of the VM (e.g. its
-     * virt-launcher pod refused by the quota), an error state, or the latest warning event of the
-     * VM, its VMI or its root disk. Nothing once the VM is settled (Running or Stopped as asked).
+     * virt-launcher pod refused by the quota), an error state, or the latest relevant warning event
+     * of this start ({@link #relevant}). Nothing once the VM is settled (Running or Stopped as asked)
+     * or on its way down.
      */
     static Problem problem(VirtualMachine vm, String printable, Context ctx) {
-        String name = vm.getMetadata().getName();
         boolean settled = printable != null && SETTLED_STATES.contains(printable)
                 && vm.getStatus() != null && !failure(vm).isPresent();
         if (settled) {
@@ -201,9 +205,7 @@ public final class VmDtos {
             return fromMessage(failure.get().getReason(), failure.get().getMessage());
         }
         Optional<Event> warning = ctx.events().stream()
-                .filter(e -> "Warning".equals(e.getType()) && e.getInvolvedObject() != null
-                        && (name.equals(e.getInvolvedObject().getName())
-                                || (name + ROOT_DISK_SUFFIX).equals(e.getInvolvedObject().getName())))
+                .filter(e -> relevant(e, vm, ctx))
                 .max(Comparator.comparing(VmDtos::eventTime));
         if (warning.isPresent()) {
             return fromMessage(warning.get().getReason(), warning.get().getMessage());
@@ -212,6 +214,37 @@ public final class VmDtos {
             return new Problem(printable, "La machine virtuelle est en erreur (" + printable + ").");
         }
         return null;
+    }
+
+    /**
+     * A warning about the current start of this VM. Events outlive their object (about an hour), so
+     * those older than the VM, or than its current VMI, belong to a deleted VM of the same name or
+     * to a previous start. CDI also reports normal clone steps as warnings (NoPopulator,
+     * UploadTargetInUse, "Clone Complete"): root disk events count only if they are errors, and
+     * only until the disk is ready.
+     */
+    private static boolean relevant(Event e, VirtualMachine vm, Context ctx) {
+        if (!"Warning".equals(e.getType()) || e.getInvolvedObject() == null) {
+            return false;
+        }
+        String name = vm.getMetadata().getName();
+        String kind = String.valueOf(e.getInvolvedObject().getKind());
+        Instant created = instant(vm.getMetadata().getCreationTimestamp());
+        if (VM_KINDS.contains(kind) && name.equals(e.getInvolvedObject().getName())) {
+            Instant started = ctx.vmis().stream().filter(i -> name.equals(i.getMetadata().getName())).findFirst()
+                    .map(i -> instant(i.getMetadata().getCreationTimestamp())).orElse(created);
+            return !eventTime(e).isBefore(started.isAfter(created) ? started : created);
+        }
+        String disk = name + ROOT_DISK_SUFFIX;
+        if (DISK_KINDS.contains(kind) && disk.equals(e.getInvolvedObject().getName())) {
+            boolean cloned = ctx.dataVolumes().stream().anyMatch(dv -> disk.equals(dv.getMetadata().getName())
+                    && dv.getStatus() != null && "Succeeded".equals(dv.getStatus().getPhase()));
+            String reason = String.valueOf(e.getReason());
+            boolean error = reason.startsWith("Err") || reason.endsWith("Failed")
+                    || QuotaErrors.parse(e.getMessage()).isPresent();
+            return !cloned && error && !eventTime(e).isBefore(created);
+        }
+        return false;
     }
 
     private static Optional<Conditions> failure(VirtualMachine vm) {
@@ -232,10 +265,32 @@ public final class VmDtos {
         return new Problem(reason == null ? "Error" : reason, message);
     }
 
-    private static String eventTime(Event e) {
+    private static Instant eventTime(Event e) {
         String t = e.getLastTimestamp() != null ? e.getLastTimestamp()
                 : e.getEventTime() != null ? e.getEventTime().getTime() : e.getMetadata().getCreationTimestamp();
-        return t == null ? "" : t;
+        return instant(t);
+    }
+
+    private static Instant instant(String timestamp) {
+        return timestamp == null ? Instant.EPOCH : OffsetDateTime.parse(timestamp).toInstant();
+    }
+
+    /** PVCs a VM uses, its DataVolumes included (a DataVolume and its PVC share their name). */
+    static List<String> claims(VirtualMachine vm) {
+        var template = vm.getSpec() == null ? null : vm.getSpec().getTemplate();
+        if (template == null || template.getSpec() == null || template.getSpec().getVolumes() == null) {
+            return List.of();
+        }
+        List<String> claims = new ArrayList<>();
+        template.getSpec().getVolumes().forEach(v -> {
+            if (v.getPersistentVolumeClaim() != null) {
+                claims.add(v.getPersistentVolumeClaim().getClaimName());
+            }
+            if (v.getDataVolume() != null) {
+                claims.add(v.getDataVolume().getName());
+            }
+        });
+        return claims;
     }
 
     /** {@code 813694976} bytes as {@code 776Mi}, rounded up: for messages. */

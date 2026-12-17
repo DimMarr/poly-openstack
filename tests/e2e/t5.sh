@@ -12,7 +12,8 @@ B="e2e-bob-$RUN_ID"
 ssh-keygen -q -t ed25519 -N '' -C t5 -f "$E2E_TMP/id" >/dev/null
 
 api_login admin admin "$(admin_password)"
-api_create_user "$A" user '{"vms": 1}'
+# Ample storage: only the VM count can refuse her second VM.
+api_create_user "$A" user '{"vms": 1, "storage": "20Gi"}'
 api_create_user "$B" user '{"memory": "1Gi"}'
 api_login alice "$A" "e2e-password-$A"
 api_login bob "$B" "e2e-password-$B"

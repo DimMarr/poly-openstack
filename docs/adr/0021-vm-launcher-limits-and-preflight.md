@@ -23,15 +23,24 @@ Milestone M4 also has to fix what the API's pre-flight check counts for a new VM
 ## Decision
 
 - The controller labels every tenant namespace with
-  `alpha.kubevirt.io/auto-memory-limits-ratio: "1"`. A launcher's memory limit then equals its
-  request, and a VM counts the same in `requests.memory` and `limits.memory`. Users cannot change
-  namespace labels (R4).
+  `alpha.kubevirt.io/auto-memory-limits-ratio: "1"`. The memory limit of the launcher's `compute`
+  container then equals its request, and a VM counts almost the same in `requests.memory` and
+  `limits.memory`. Users cannot change namespace labels (R4).
 - `POST /vms` checks the quota first: one pod, `requests.cpu` = vCPUs × 100m (KubeVirt's
-  default CPU allocation ratio), `requests.memory` and `limits.memory` = guest memory +
-  265 Mi of launcher overhead (measured, [0011](0011-quotas-and-clear-errors.md)), and one PVC of
-  the root disk size (`requests.storage`). The VM count is **not** checked by the API: Kubernetes
+  default CPU allocation ratio) + 5m, `requests.memory` = guest memory + 291 Mi + 8 Mi per vCPU,
+  `limits.memory` = guest memory + 315 Mi + 8 Mi per vCPU, and one PVC of the root disk size plus
+  6% (`requests.storage`): CDI enlarges a Filesystem PVC by its filesystem overhead.
+  [0011](0011-quotas-and-clear-errors.md) measured 265 Mi for the `compute` container alone; the
+  `guest-console-log` sidecar adds its own requests and limits. The VM count is **not** checked by the API: Kubernetes
   refuses the `VirtualMachine` synchronously (`count/virtualmachines.kubevirt.io`). Test T5
   covers both paths.
+- The default storage quota is 12 GiB: the two VMs of the default quota take 10.6 GiB.
+- `POST /vms` refuses with 409 a volume already used by a VM or a pod (`VOLUME_IN_USE`), and a name
+  whose root disk `<vm>-root` already exists (`ALREADY_EXISTS`): CDI adopts an existing PVC of that
+  name, and the VM would boot from it instead of the image.
+- Each VM gets a fixed random MAC address at creation. KubeVirt otherwise generates one per start,
+  while cloud-init pins Debian's netplan to the first: checked on the cluster, a Debian VM had no
+  network after a restart.
 - The overhead, the CPU per vCPU and the root disk size (default 5 GiB, at least the largest
   image's virtual size) are API configuration (`polyopenstack.vms.*`). The chart sets the root
   disk size and the StorageClass.
@@ -44,9 +53,20 @@ Milestone M4 also has to fix what the API's pre-flight check counts for a new VM
   if removed by hand, and existing tenants get it at their next reconciliation (≤ 10 min).
 - The overhead is an estimate. If KubeVirt asks for more (larger guests, more devices), the
   launcher pod is still refused by Kubernetes, and the VM view shows it in its `problem` field.
-- Not yet checked on the cluster (no cluster access while writing M4). T5 and T8 check it. The
-  launcher's limit can also be read with
-  `kubectl get pod -l kubevirt.io=virt-launcher -o jsonpath='{..resources}'`.
+- `problem` ignores the warnings CDI emits for normal clone steps (`UploadTargetInUse`,
+  `Clone Complete`…) and the events of a previous start or of a deleted VM of the same name.
+
+## Verification (2026-12-17, on the cluster)
+
+| Flavor | `requests.memory` used | `limits.memory` used | `requests.cpu` used |
+|--------|------------------------|----------------------|---------------------|
+| small (1 vCPU, 512 Mi) | 810.4 Mi | 834.2 Mi | 105m |
+| medium (1 vCPU, 1 Gi) | 1322.4 Mi | 1346.2 Mi | 105m |
+| large (2 vCPU, 2 Gi) | 2354.4 Mi | 2378.2 Mi | 205m |
+
+- With the label, the `compute` container has the same memory request and limit (777 Mi for small).
+- A 5 Gi root disk counts 5690831668 bytes in `requests.storage`. The clone needs no temporary PVC
+  in the tenant namespace. Two small VMs run within the default memory quota and 12 GiB of storage.
 
 ## Alternatives considered
 

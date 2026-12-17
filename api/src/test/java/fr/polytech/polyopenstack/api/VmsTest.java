@@ -167,6 +167,8 @@ class VmsTest {
         assertEquals("local-path", dvt.getSpec().getStorage().getStorageClassName());
         assertEquals("5Gi", dvt.getSpec().getStorage().getResources().getRequests().get("storage").getValue());
         assertTrue(yaml.contains("masquerade: {}"), yaml);
+        String mac = vm.getSpec().getTemplate().getSpec().getDomain().getDevices().getInterfaces().get(0).getMacAddress();
+        assertTrue(mac.matches("02(:[0-9a-f]{2}){5}"), mac);
         assertTrue(yaml.contains("claimName: \"data\""), yaml);
         assertTrue(yaml.contains("polyopenstack.polytech.fr/sg-ssh: \"true\""), yaml);
         assertTrue(yaml.contains("polyopenstack.polytech.fr/workload: \"web\""), yaml);
@@ -184,15 +186,15 @@ class VmsTest {
     @Test
     void refusesInvalidRequestsAndWhatDoesNotFitWithoutCreatingAnything() {
         String bob = user("vm-bob");
-        // 2Gi of memory, 1.5Gi used: a 512Mi VM needs 777Mi with its launcher overhead.
+        // 2Gi of memory, 1.5Gi used: a 512Mi VM needs 811Mi with its launcher overhead.
         quota("user-vm-bob", "2Gi", "1536Mi");
         given().cookie(COOKIE, bob).contentType(ContentType.JSON)
                 .body(Map.of("name", "big", "image", "debian-12", "flavor", "polyopenstack-small", "sshPublicKey", KEY))
                 .post("/api/v1/vms").then().statusCode(409)
                 .body("code", equalTo("QUOTA_EXCEEDED"))
                 .body("details.source", equalTo("preflight"))
-                .body("message", equalTo("Quota dépassé : mémoire demandé 777Mi, utilisé 1536Mi, limite 2Gi ; "
-                        + "mémoire (limite) demandé 777Mi, utilisé 1536Mi, limite 2Gi"));
+                .body("message", equalTo("Quota dépassé : mémoire demandé 811Mi, utilisé 1536Mi, limite 2Gi ; "
+                        + "mémoire (limite) demandé 835Mi, utilisé 1536Mi, limite 2Gi"));
         assertTrue(client.resources(VirtualMachine.class).inNamespace("user-vm-bob").list().getItems().isEmpty());
 
         given().cookie(COOKIE, bob).contentType(ContentType.JSON)
@@ -218,7 +220,66 @@ class VmsTest {
                 .post("/api/v1/vms").then().statusCode(400).body("code", equalTo("NAMESPACE_REQUIRED"));
     }
 
+    @Test
+    void refusesVolumesInUseAndATakenRootDiskName() {
+        String erin = user("vm-erin");
+        String ns = "user-vm-erin";
+        for (String claim : List.of("data", "podded", "free", "web-root")) {
+            client.persistentVolumeClaims().inNamespace(ns).resource(new PersistentVolumeClaimBuilder()
+                    .withNewMetadata().withName(claim).endMetadata().build()).create();
+        }
+        client.pods().inNamespace(ns).resource(new io.fabric8.kubernetes.api.model.PodBuilder()
+                .withNewMetadata().withName("app").endMetadata()
+                .withNewSpec().addNewVolume().withName("v").withNewPersistentVolumeClaim().withClaimName("podded")
+                .endPersistentVolumeClaim().endVolume().endSpec().build()).create();
+
+        create(erin, "web", List.of()).statusCode(409).body("code", equalTo("ALREADY_EXISTS"))
+                .body("message", containsString("web-root"));
+        create(erin, "first", List.of("data")).statusCode(201);
+        create(erin, "second", List.of("data")).statusCode(409).body("code", equalTo("VOLUME_IN_USE"));
+        create(erin, "second", List.of("first-root")).statusCode(400); // no PVC in the mock: not cloned yet
+        create(erin, "second", List.of("podded")).statusCode(409).body("code", equalTo("VOLUME_IN_USE"));
+        create(erin, "second", List.of("free")).statusCode(201);
+    }
+
+    @Test
+    void preflightCountsTheFilesystemOverheadOfTheRootDisk() {
+        String frank = user("vm-frank");
+        var rq = new ResourceQuotaBuilder()
+                .withMetadata(new ObjectMetaBuilder().withName(PolyOpenStack.QUOTA_NAME).withNamespace("user-vm-frank").build())
+                .withNewStatus().addToHard("requests.storage", new Quantity("5Gi"))
+                .addToUsed("requests.storage", new Quantity("0")).endStatus().build();
+        client.resourceQuotas().inNamespace("user-vm-frank").resource(rq).createOr(r -> r.update());
+        create(frank, "web", List.of()).statusCode(409)
+                .body("message", equalTo("Quota dépassé : stockage demandé 5428Mi, utilisé 0, limite 5Gi"));
+    }
+
     // --- #41 details and lifecycle
+
+    @Test
+    void problemIgnoresNormalCloneStepsAndOldEvents() {
+        String gina = user("vm-gina");
+        String ns = "user-vm-gina";
+        for (String name : List.of("normal", "recreated", "broken", "web.prod")) {
+            vm(ns, name, "Provisioning", false, null);
+        }
+        String later = "2099-01-01T00:00:00Z";
+        warning(ns, "DataVolume", "normal-root", "UploadTargetInUse", "pod x using PersistentVolumeClaim", later);
+        warning(ns, "DataVolume", "normal-root", "Completed", "Clone Complete", later);
+        warning(ns, "VirtualMachine", "recreated", "FailedCreate", "old refusal", "2020-01-01T00:00:00Z");
+        warning(ns, "VirtualMachineInstance", "broken", "FailedCreate", "cannot create", later);
+        warning(ns, "PersistentVolumeClaim", "web.prod-root", "ErrExceededQuota", "exceeded quota: polyopenstack-quota, "
+                + "requested: requests.storage=6Gi, used: requests.storage=8Gi, limited: requests.storage=12Gi", later);
+
+        given().cookie(COOKIE, gina).get("/api/v1/vms").then().statusCode(200)
+                .body("find { it.name == 'normal' }.problem", nullValue())
+                .body("find { it.name == 'recreated' }.problem", nullValue())
+                .body("find { it.name == 'broken' }.problem.message", equalTo("cannot create"));
+        // A name with a dot, possible with kubectl, can be opened and deleted.
+        given().cookie(COOKIE, gina).get("/api/v1/vms/web.prod").then().statusCode(200)
+                .body("problem.code", equalTo("QUOTA_EXCEEDED"));
+        given().cookie(COOKIE, gina).delete("/api/v1/vms/web.prod").then().statusCode(204);
+    }
 
     @Test
     void showsStateAddressNodeAndProblem() {
@@ -289,6 +350,21 @@ class VmsTest {
     }
 
     // --- fixtures
+
+    io.restassured.response.ValidatableResponse create(String session, String name, List<String> volumes) {
+        return given().cookie(COOKIE, session).contentType(ContentType.JSON)
+                .body(Map.of("name", name, "image", "debian-12", "flavor", "polyopenstack-small", "sshPublicKey", KEY,
+                        "volumes", volumes))
+                .post("/api/v1/vms").then();
+    }
+
+    void warning(String ns, String kind, String object, String reason, String message, String at) {
+        client.v1().events().inNamespace(ns).resource(new io.fabric8.kubernetes.api.model.EventBuilder()
+                .withNewMetadata().withName((object + "-" + reason).toLowerCase()).endMetadata()
+                .withType("Warning").withReason(reason).withMessage(message).withLastTimestamp(at)
+                .withNewInvolvedObject().withKind(kind).withName(object).withNamespace(ns).endInvolvedObject()
+                .build()).create();
+    }
 
     void flavor(String name, int cpu, String memory, boolean labelled) {
         Cpu c = new Cpu();

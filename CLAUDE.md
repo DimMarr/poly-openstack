@@ -43,7 +43,7 @@ Le sujet officiel : `docs/2026-do4-kubevirt-projet-polycloud.pdf`.
   Absents : metrics-server, IngressClass. Résultats des vérifications M0 : `tests/spikes/` et ADR.
 - Pièges connus : le clonage d'image est autorisé sur le ServiceAccount `default` du namespace de
   la VM (ADR 0018) ; un NodePort ne répond que quelques secondes après le `Ready` (réessayer) ;
-  une VM coûte ≈ 265 Mi de plus que sa mémoire invitée (ADR 0011).
+  une VM coûte ≈ 300 Mi de plus que sa mémoire invitée (ADR 0021).
 - Identifiants dans `config/` (kubeconfig admin, talosconfig) : **ignorés par git, ne jamais les
   committer ni les copier ailleurs**. Utiliser `KUBECONFIG=config/kubeconfig`,
   `TALOSCONFIG=config/talosconfig`.

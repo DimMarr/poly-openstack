@@ -76,7 +76,7 @@ for entry in $images; do
   restarted=false
   for _ in $(seq 1 60); do
     now="$(kubectl -n "$NS" get vmi "$vm" -o jsonpath='{.metadata.uid}' 2>/dev/null || true)"
-    if [ -n "$now" ] && [ "$now" != "$uid" ] && wait_vm alice "$vm" '.status == "Running"' 300; then restarted=true; break; fi
+    if [ -n "$now" ] && [ "$now" != "$uid" ] && wait_vm alice "$vm" '.status == "Running" and .ip != null' 300; then restarted=true; break; fi
     sleep 5
   done
   equals "restarted (new VMI)" true "$restarted"

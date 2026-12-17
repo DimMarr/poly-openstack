@@ -62,6 +62,6 @@ defaultQuota:
   pods: 10
   cpu: "2"
   memory: 2Gi
-  storage: 10Gi
+  storage: 12Gi      # two root disks (5Gi + 6% of CDI filesystem overhead each) and a small volume
   volumes: 5
   nodePorts: 3

@@ -29,10 +29,12 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.eclipse.microprofile.openapi.annotations.Operation;
 import org.eclipse.microprofile.openapi.annotations.media.Content;
@@ -55,11 +57,12 @@ public class VmsResource {
     /** DNS label short enough for the root disk name {@code <vm>-root}. */
     static final Pattern NAME = Pattern.compile("^[a-z]([-a-z0-9]{0,38}[a-z0-9])?$");
     static final Pattern REFERENCE = Pattern.compile("^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$");
-    /** Cluster instancetype names are DNS subdomains (e.g. u1.medium). */
-    static final Pattern FLAVOR_REFERENCE = Pattern.compile("^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$");
+    /** Any Kubernetes object name: a DNS subdomain (e.g. u1.medium, or a VM made with kubectl). */
+    static final Pattern OBJECT_NAME = Pattern.compile("^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$");
     static final Pattern SSH_KEY = Pattern.compile("^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)"
             + "|sk-ssh-ed25519@openssh\\.com|sk-ecdsa-sha2-nistp256@openssh\\.com) [A-Za-z0-9+/]+={0,3}( [\\x20-\\x7E]*)?$");
     static final String SUBRESOURCES = "/apis/subresources.kubevirt.io/v1/namespaces/%s/virtualmachines/%s/%s";
+    static final Set<String> FINISHED = Set.of("Succeeded", "Failed");
     static final String CLUSTER_INSTANCETYPE = "VirtualMachineClusterInstancetype";
 
     @Schema(name = "CreateVmRequest")
@@ -106,7 +109,7 @@ public class VmsResource {
                     + "included: QUOTA_EXCEEDED creates nothing.")
     @APIResponse(responseCode = "201", description = "Created; the VM is Provisioning while its disk is cloned",
             content = @Content(schema = @Schema(implementation = VmView.class)))
-    @APIResponse(responseCode = "409", description = "QUOTA_EXCEEDED, ALREADY_EXISTS or IMAGE_NOT_READY")
+    @APIResponse(responseCode = "409", description = "QUOTA_EXCEEDED, ALREADY_EXISTS, IMAGE_NOT_READY or VOLUME_IN_USE")
     public Response create(CreateVm body, @QueryParam("namespace") String namespace) {
         validate(body);
         String ns = current.namespace(namespace);
@@ -128,11 +131,8 @@ public class VmsResource {
             throw new ApiException(409, "IMAGE_NOT_READY",
                     "L'image " + body.image() + " est encore en cours d'import, réessayez plus tard.");
         }
-        for (String volume : volumes(body)) {
-            if (kube.persistentVolumeClaims().inNamespace(ns).withName(volume).get() == null) {
-                throw ApiException.invalid("volumes", "Volume introuvable : " + volume + ".");
-            }
-        }
+        requireFreeRootDisk(kube, ns, body.name());
+        requireFreeVolumes(kube, ns, volumes(body));
 
         QuotaPreflight.check(kube, ns, request(VmDtos.Flavor.of(flavor)));
         VirtualMachine created = kube.resources(VirtualMachine.class).inNamespace(ns)
@@ -206,7 +206,7 @@ public class VmsResource {
     }
 
     static VirtualMachine require(KubernetesClient kube, String ns, String name) {
-        if (!REFERENCE.matcher(name).matches()) {
+        if (!OBJECT_NAME.matcher(name).matches()) {
             throw new ApiException(404, "NOT_FOUND", "Machine virtuelle introuvable.");
         }
         VirtualMachine vm = kube.resources(VirtualMachine.class).inNamespace(ns).withName(name).get();
@@ -214,6 +214,50 @@ public class VmsResource {
             throw new ApiException(404, "NOT_FOUND", "Machine virtuelle introuvable.");
         }
         return vm;
+    }
+
+    /**
+     * CDI adopts an existing PVC named like the root disk: the VM would boot from that volume
+     * instead of the image. If the VM itself exists, Kubernetes answers ALREADY_EXISTS.
+     */
+    static void requireFreeRootDisk(KubernetesClient kube, String ns, String name) {
+        String disk = name + VmDtos.ROOT_DISK_SUFFIX;
+        boolean taken = kube.persistentVolumeClaims().inNamespace(ns).withName(disk).get() != null
+                || kube.resources(DataVolume.class).inNamespace(ns).withName(disk).get() != null;
+        if (taken && kube.resources(VirtualMachine.class).inNamespace(ns).withName(name).get() == null) {
+            throw new ApiException(409, "ALREADY_EXISTS", "Le volume " + disk + " existe déjà : il porte le nom du "
+                    + "disque racine de la machine virtuelle. Supprimez-le ou choisissez un autre nom.");
+        }
+    }
+
+    /**
+     * The volumes exist and nothing uses them: ReadWriteOnce does not stop two pods of the same
+     * node from writing to one disk. Stopped VMs count, pods cover running VMs and containers.
+     */
+    static void requireFreeVolumes(KubernetesClient kube, String ns, List<String> volumes) {
+        if (volumes.isEmpty()) {
+            return;
+        }
+        for (String volume : volumes) {
+            if (kube.persistentVolumeClaims().inNamespace(ns).withName(volume).get() == null) {
+                throw ApiException.invalid("volumes", "Volume introuvable : " + volume + ".");
+            }
+        }
+        Set<String> used = new HashSet<>();
+        kube.resources(VirtualMachine.class).inNamespace(ns).list().getItems()
+                .forEach(vm -> used.addAll(VmDtos.claims(vm)));
+        kube.pods().inNamespace(ns).list().getItems().stream()
+                .filter(p -> p.getStatus() == null || !FINISHED.contains(String.valueOf(p.getStatus().getPhase())))
+                .filter(p -> p.getSpec() != null && p.getSpec().getVolumes() != null)
+                .flatMap(p -> p.getSpec().getVolumes().stream())
+                .filter(v -> v.getPersistentVolumeClaim() != null)
+                .forEach(v -> used.add(v.getPersistentVolumeClaim().getClaimName()));
+        for (String volume : volumes) {
+            if (used.contains(volume)) {
+                throw new ApiException(409, "VOLUME_IN_USE", "Le volume " + volume
+                        + " est déjà utilisé par une autre machine virtuelle ou un conteneur.");
+            }
+        }
     }
 
     Context context(KubernetesClient kube, String ns) {
@@ -240,18 +284,25 @@ public class VmsResource {
      */
     Map<String, Quantity> request(VmDtos.Flavor flavor) {
         ApiConfig.Vms vms = config.vms();
-        BigDecimal memory = Quantity.getAmountInBytes(new Quantity(flavor.memory()))
-                .add(Quantity.getAmountInBytes(new Quantity(vms.launcherMemoryOverhead())));
+        BigDecimal vcpus = BigDecimal.valueOf(flavor.cpu());
+        BigDecimal guest = Quantity.getAmountInBytes(new Quantity(flavor.memory()))
+                .add(Quantity.getAmountInBytes(new Quantity(vms.launcherMemoryPerVcpu())).multiply(vcpus));
+        BigDecimal memory = guest.add(Quantity.getAmountInBytes(new Quantity(vms.launcherMemoryOverhead())));
+        BigDecimal memoryLimit = guest.add(
+                Quantity.getAmountInBytes(new Quantity(vms.launcherMemoryLimitOverhead())));
+        // CDI enlarges a Filesystem PVC by its filesystem overhead.
+        BigDecimal disk = Quantity.getAmountInBytes(new Quantity(vms.rootDiskSize()))
+                .multiply(BigDecimal.ONE.add(vms.filesystemOverhead()));
         BigDecimal cpu = Quantity.getAmountInBytes(new Quantity(vms.launcherCpuPerVcpu()))
-                .multiply(BigDecimal.valueOf(flavor.cpu()));
+                .multiply(vcpus).add(Quantity.getAmountInBytes(new Quantity(vms.launcherCpuOverhead())));
         Map<String, Quantity> request = new LinkedHashMap<>();
         request.put("pods", new Quantity("1"));
         request.put("requests.cpu", VmDtos.millicores(cpu));
         request.put("requests.memory", new Quantity(VmDtos.mebibytes(memory)));
-        // The namespace label auto-memory-limits-ratio=1 makes the launcher limit equal its request
-        // (docs/adr/0021).
-        request.put("limits.memory", new Quantity(VmDtos.mebibytes(memory)));
-        request.put("requests.storage", new Quantity(vms.rootDiskSize()));
+        // The namespace label auto-memory-limits-ratio=1 makes the compute container's limit equal
+        // its request; only the console log sidecar has a higher limit (docs/adr/0021).
+        request.put("limits.memory", new Quantity(VmDtos.mebibytes(memoryLimit)));
+        request.put("requests.storage", new Quantity(VmDtos.mebibytes(disk)));
         request.put("persistentvolumeclaims", new Quantity("1"));
         return request;
     }
@@ -268,7 +319,7 @@ public class VmsResource {
         if (body.image() == null || !REFERENCE.matcher(body.image()).matches()) {
             fields.put("image", "Image manquante ou invalide.");
         }
-        if (body.flavor() == null || !FLAVOR_REFERENCE.matcher(body.flavor()).matches()) {
+        if (body.flavor() == null || !OBJECT_NAME.matcher(body.flavor()).matches()) {
             fields.put("flavor", "Gabarit manquant ou invalide.");
         }
         String key = body.sshPublicKey() == null ? "" : body.sshPublicKey().strip();
