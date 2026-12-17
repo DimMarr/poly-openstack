@@ -748,4 +748,5 @@ Automatisés dans `tests/e2e/` (script bash + kubectl + curl, ou JUnit), exécut
 | 2026-12-14 | Clonage des images autorisé pour le ServiceAccount `default` de chaque tenant ([0018](adr/0018-image-clone-authorization.md)). |
 | 2026-12-15 | La politique de base des tenants admet les pods CDI (`polyopenstack-images`, `cdi`) ([0019](adr/0019-baseline-admits-cdi.md)). |
 | 2026-12-15 | Contrôleur : server-side apply, réparation des dérives toutes les 10 min, nom de compte sans `-` final, CRD réappliquée par `install.sh` à chaque exécution (§ 7.1, 8.3, 12.2). |
+| 2026-12-17 | `install.sh` : Helm n'installe plus les CRD (`--skip-crds`), le script les applique lui-même (§ 12.2). |
 | 2026-12-17 | Erreurs de l'API en français avec codes stables, `?namespace=` transmis à Kubernetes pour tous, session et `PolyUser` vérifiés à chaque requête ([0020](adr/0020-api-errors-and-sessions.md)). |
