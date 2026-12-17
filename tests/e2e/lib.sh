@@ -150,3 +150,51 @@ vm_body() {
   jq -nc --arg n "$1" --arg i "$2" --arg f "$3" --arg k "$(cat "$4")" \
     '{name: $n, image: $i, flavor: $f, sshPublicKey: $k}'
 }
+
+# ssh_client <namespace> <private key file>: pod e2e-ssh in the namespace, holding the key (created
+# as cluster admin). guest_ssh uses it.
+ssh_client() {
+  SSH_NS="$1"
+  kubectl -n "$SSH_NS" create secret generic e2e-ssh-key --from-file=id="$2" >/dev/null
+  kubectl -n "$SSH_NS" apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata: { name: e2e-ssh }
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: ssh
+      image: docker.io/library/alpine:3.23
+      command: [sh, -c, "apk add --no-cache openssh-client >/dev/null && cp /key/id /root/id && chmod 600 /root/id && touch /ready && sleep 3600"]
+      readinessProbe: { exec: { command: [cat, /ready] }, periodSeconds: 2 }
+      volumeMounts: [{ name: key, mountPath: /key }]
+  volumes: [{ name: key, secret: { secretName: e2e-ssh-key } }]
+YAML
+  kubectl -n "$SSH_NS" wait pod/e2e-ssh --for=condition=Ready --timeout=120s >/dev/null
+}
+
+# guest_ssh <user> <ip> <command>: runs a command in the guest, retrying while it boots.
+guest_ssh() {
+  for _ in $(seq 1 36); do
+    if out="$(kubectl -n "$SSH_NS" exec e2e-ssh -- ssh -i /root/id -o StrictHostKeyChecking=no \
+         -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o BatchMode=yes "$1@$2" "$3" 2>/dev/null)"; then
+      echo "$out"; return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
+
+# --- Containers and volumes (M5)
+
+# wait_for <session> <path> <jq condition> [timeout s]: polls GET <path> until the condition holds.
+wait_for() {
+  end=$(( $(date +%s) + ${4:-180} ))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    if [ "$(api "$1" GET "$2")" = 200 ] && [ "$(jq -r "$3" "$E2E_TMP/body")" = true ]; then return 0; fi
+    sleep 2
+  done
+  echo "  timeout waiting for $2: $3 — $(head -c 600 "$E2E_TMP/body")" >&2; return 1
+}
+# becomes <description> <wait_for args...>
+becomes() { d="$1"; shift; if wait_for "$@"; then ok "$d"; else ko "$d"; fi; }
